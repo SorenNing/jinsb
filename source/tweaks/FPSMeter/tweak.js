@@ -4,12 +4,12 @@ function apply(on) {
   if (on && !label) {
     const wins = views("UIWindow");
     if (!wins.length) return;
-    label = cls("UILabel").alloc().initWithFrame_([260, 2, 70, 16]);
+    label = cls("UILabel").alloc().initWithFrame_([260, 20, 80, 20]);
     label.setText_("-- FPS");
     label.setTextColor_(cls("UIColor").greenColor());
-    label.setFont_(cls("UIFont").boldSystemFontOfSize_(11));
+    label.setFont_(cls("UIFont").boldSystemFontOfSize_(14));
     label.setTextAlignment_(1);
-    wins[0].addSubview_(label);
+    wins[0].addSubview_(label); label.setBackgroundColor_(cls("UIColor").blackColor()); log("fps label added");
     last = Date.now(); frames = 0;
     stopTimer = every(0.5, () => {
       const now = Date.now();
