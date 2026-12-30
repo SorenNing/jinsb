@@ -1,11 +1,11 @@
 // FPSMeter - count real display refreshes via hooked label redraw
 let label = null, frames = 0, last = 0;
-hook("UILabel", "setNeedsDisplay", (self, orig) => { orig(); if (label && String(self) === String(label)) frames++; });
+hook("UILabel", "setNeedsDisplay", (self, orig) => { orig(); frames++; });
 function apply(on) {
   if (on && !label) {
     const wins = views("UIWindow");
     if (!wins.length) return;
-    label = cls("UILabel").alloc().initWithFrame_([260, 20, 80, 20]);
+    label = cls("UILabel").alloc().initWithFrame_([180, 20, 80, 20]);
     label.setText_("-- FPS");
     label.setTextColor_(cls("UIColor").greenColor());
     label.setBackgroundColor_(cls("UIColor").blackColor());
