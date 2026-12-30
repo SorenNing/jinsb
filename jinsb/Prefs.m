@@ -51,6 +51,19 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
             row(@"effect", @"Effect", PrefChoice, @"Cube", @{ @"options": jinsb_cylinder_options() }),
             NOTE(@"Swipe between home screen pages. The effect is recorded for your icon layout and recorded again when the layout changes; it stays until a respring. Effects by the authors of Cylinder and Cylinder Reborn."),
         ],
+        @"PullOverX": @[
+            SW(@"leftHanded", @"把手在左侧", NO),
+            CH(@"style", @"快捷切换列表", @"Favorites", @"Favorites", @"Recent Apps"),
+            TX(@"favoritesText", @"收藏应用（bundle id，逗号分隔）", @"com.tencent.xin,com.tencent.mqq,com.netease.cloudmusic"),
+            SL(@"recentAppsCount", @"最近应用数量", 12, 3, 24, 1),
+            SL(@"handleSize", @"把手大小", 34, 24, 48, 1),
+            SW(@"hideOnScreenshot", @"截图时隐藏把手", YES),
+            SW(@"hideLabels", @"隐藏应用名称", NO),
+            SW(@"hapticFeedback", @"触感反馈", YES),
+            SW(@"soundFeedback", @"声音反馈", YES),
+            SW(@"keyboardAvoiding", @"键盘避让", YES),
+            NOTE(@"悬浮分屏（PullOver X）默认关闭，打开开关后下次注入生效。收藏默认：微信、QQ、网易云音乐。不要与多窗口同时开启。浮窗内相机不受支持。"),
+        ],
     }; });
     return schema;
 }
