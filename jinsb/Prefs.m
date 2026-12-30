@@ -64,6 +64,10 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
             SW(@"keyboardAvoiding", @"键盘避让", YES),
             NOTE(@"悬浮分屏（PullOver X）默认关闭，打开开关后下次注入生效。收藏默认：微信、QQ、网易云音乐。不要与多窗口同时开启。浮窗内相机不受支持。"),
         ],
+        @"HighFPSNative": @[
+            SL(@"fps", @"强制帧率", 120, 60, 120, 1),
+            NOTE(@"120Hz 强制（原生版）：hook 系统动画帧率设置，强制桌面动画和刷新跑满所选帧率。默认关闭，打开开关后重新注入生效；只作用于桌面，不作用于第三方 app 内部。"),
+        ],
     }; });
     return schema;
 }
