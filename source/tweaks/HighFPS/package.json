@@ -1,0 +1,14 @@
+{
+  "id": "app.highfps",
+  "name": "120Hz 高刷新率",
+  "version": "1.0.0",
+  "author": "SorenNing",
+  "description": "开启 ProMotion 120Hz 高刷新率显示。",
+  "section": "显示",
+  "icon": "display",
+  "tint": "#34C759",
+  "entry": "tweak.js",
+  "minOS": "17.0",
+  "maxOS": "99.0",
+  "settings": []
+}
