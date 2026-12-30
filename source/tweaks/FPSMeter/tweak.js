@@ -4,7 +4,7 @@ function apply(on) {
   if (on && !label) {
     const wins = views("UIWindow");
     if (!wins.length) return;
-    label = cls("UILabel").alloc().initWithFrame_([150, 2, 90, 16]);
+    label = cls("UILabel").alloc().initWithFrame_([260, 2, 70, 16]);
     label.setText_("-- FPS");
     label.setTextColor_(cls("UIColor").greenColor());
     label.setFont_(cls("UIFont").boldSystemFontOfSize_(11));
