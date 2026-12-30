@@ -10,6 +10,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Generate PullOverX assembly
+        run: |
+          git clone --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          SRC="$PWD/tweak_sources/PullOverX"
+          export THEOS="$HOME/theos"
+          export TWEAK_CFLAGS="-I$SRC/SpringBoard -I$SRC/Overlay -I$SRC/SceneHosting -I$SRC/QuickSwitch -I$SRC/Shared -I$SRC/Activation -I$SRC/PrivateInterfaces"
+          tools/add_tweak.sh tweak_sources/PullOverX PullOverX
+          ls -lh jinsb/Tweaks/PullOverX/
       - name: Build
         run: |
           python3 tools/make_source.py source --inline jinsb/default_source.json || true
