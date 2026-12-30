@@ -24,7 +24,7 @@ jobs:
           grep -rl '24B156 HOST_VM_INFO64' jinsb | xargs perl -0pi -e 's/_Static_assert\([^\n]*\n[^\n]*24B156 HOST_VM_INFO64[^\n]*\n//g' || true
           grep -rl '_Static_assert(HOST_VM_INFO64_COUNT' jinsb | xargs perl -0pi -e 's/_Static_assert\(HOST_VM_INFO64_COUNT/#undef HOST_VM_INFO64_COUNT\n#define HOST_VM_INFO64_COUNT 0x68\n_Static_assert(HOST_VM_INFO64_COUNT/g' || true
           grep -rn 'HOST_VM_INFO64' jinsb/terminus/krw/ | head -20 || true
-          xcodebuild -project jinsb.xcodeproj -scheme jinsb -configuration Debug -sdk iphoneos ARCHS=arm64e ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -derivedDataPath build build
+          xcodebuild -project jinsb.xcodeproj -scheme jinsb -configuration Debug -sdk iphoneos ARCHS=arm64e ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -derivedDataPath build build OTHER_LDFLAGS="-Wl,-undefined,dynamic_lookup"
       - name: Package IPA
         run: |
           APP=$(find build -name 'jinsb.app' | head -1); echo "$APP"
