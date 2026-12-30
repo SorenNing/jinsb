@@ -20,6 +20,8 @@ jobs:
           ls -lh jinsb/Tweaks/PullOverX/
           tools/add_tweak.sh tweak_sources/HighFPSNative HighFPSNative
           ls -lh jinsb/Tweaks/HighFPSNative/
+          tools/add_tweak.sh tweak_sources/FPSNative FPSNative
+          ls -lh jinsb/Tweaks/FPSNative/
       - name: Build
         run: |
           python3 tools/make_source.py source --inline jinsb/default_source.json || true
