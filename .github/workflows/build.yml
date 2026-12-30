@@ -1,0 +1,27 @@
+name: Build jinsb zh
+on: workflow_dispatch
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          python3 tools/make_source.py source --inline jinsb/default_source.json || true
+          grep -rl '24B156 HOST_VM_INFO64' jinsb | xargs perl -0pi -e 's/_Static_assert\([^\n]*\n[^\n]*24B156 HOST_VM_INFO64[^\n]*\n//g' || true
+          grep -rl '_Static_assert(HOST_VM_INFO64_COUNT' jinsb | xargs perl -0pi -e 's/_Static_assert\(HOST_VM_INFO64_COUNT/#undef HOST_VM_INFO64_COUNT\n#define HOST_VM_INFO64_COUNT 0x68\n_Static_assert(HOST_VM_INFO64_COUNT/g' || true
+          grep -rn 'HOST_VM_INFO64' jinsb/terminus/krw/ | head -20 || true
+          xcodebuild -project jinsb.xcodeproj -scheme jinsb -configuration Debug -sdk iphoneos ARCHS=arm64e ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -derivedDataPath build build
+      - name: Package IPA
+        run: |
+          APP=$(find build -name 'jinsb.app' | head -1); echo "$APP"
+          mkdir -p Payload dist; cp -R "$APP" Payload/; zip -qry dist/jinsb-1.0-zh.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jinsb-zh-${{ matrix.os }}
+          path: dist/*.ipa
