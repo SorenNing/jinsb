@@ -360,8 +360,10 @@ static NSTimeInterval POCurrentPendingAnimationDuration(void) {
 }
 
 static void POEnsureWindowForEnabledState(void) {
+    NSLog(@"[PVX] ensureWindow window=%p", window);
     if (!window) {
         window = [POXWindow sharedWindow];
+        NSLog(@"[PVX] window created %p", window);
         window.rootViewController.view.alpha = 0;
         window.userInteractionEnabled = NO;
         [window makeKeyAndVisible];
@@ -416,6 +418,7 @@ static void POFinishVisibleRecovery(NSUInteger generation) {
         !POIsConcreteInterfaceOrientation(decision.targetOrientation) ||
         window.pullOverInterfaceOrientation != decision.targetOrientation) {
         POReconcileCommittedInterfaceOrientation(0, NO);
+    NSLog(@"[PVX] reconcile done, schedule apply");
         return;
     }
 
@@ -618,7 +621,9 @@ static void POStartOrientationObserver(void) {
         return;
     }
 
+    NSLog(@"[PVX] orientation observer alloc next");
     POOrientationObserver = [[observerClass alloc] init];
+    NSLog(@"[PVX] orientation observer %p", POOrientationObserver);
     if (!POOrientationObserver) {
         return;
     }
@@ -637,9 +642,12 @@ static void POStartOrientationObserver(void) {
 static BOOL POSettingsApplyScheduled;
 
 static void POApplyCurrentSettings(void) {
+    NSLog(@"[PVX] applyCurrentSettings start");
     POSettingsApplyScheduled = NO;
     [POApplicationHelper reloadSettings];
+    NSLog(@"[PVX] settings reloaded, reconcile next");
     POReconcileCommittedInterfaceOrientation(0, YES);
+    NSLog(@"[PVX] applyCurrentSettings done");
 }
 
 static void POSettingsDidChange(CFNotificationCenterRef __unused center,
@@ -962,6 +970,7 @@ static void _logos_method$_ungrouped$UIMutableApplicationSceneSettings$setBackgr
 // fires again; the constructor schedules this directly (see
 // POInstallSpringBoardHooks), the same approach as MilkyWay's mw_runtimeActivate.
 static void POStartPullOver(void) {
+    NSLog(@"[PVX] POStartPullOver start");
     static BOOL started;
     if (started) return;
     NSDictionary *settings = [POApplicationHelper settings];
@@ -969,7 +978,9 @@ static void POStartPullOver(void) {
         return;
     }
     started = YES;
+    NSLog(@"[PVX] enabled, orientation observer next");
     POStartOrientationObserver();
+    NSLog(@"[PVX] orientation observer done, reconcile next");
     POReconcileCommittedInterfaceOrientation(0, NO);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
       POApplyCurrentSettings();
@@ -1054,10 +1065,13 @@ static void PORegisterScreenBlankObserver(void) {
 
 static __attribute__((constructor)) void POInstallSpringBoardHooks(int __unused argc, char __unused **argv,
                                                                     char __unused **envp) {
+    NSLog(@"[PVX] ctor start");
     if (!objc_getClass("SpringBoard")) {
+        NSLog(@"[PVX] ctor: no SpringBoard class");
         return;
     }
     POSetCameraForegroundGrantBundleIdentifier(nil);
+    NSLog(@"[PVX] ctor settings check next");
     if (POSettingsEnabled([POApplicationHelper settings])) {
         PORegisterScreenBlankObserver();
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, POSettingsDidChange,
@@ -1068,14 +1082,16 @@ static __attribute__((constructor)) void POInstallSpringBoardHooks(int __unused 
         Class sceneManagerClass = objc_getClass("FBSceneManager");
         SEL remnantSelector = NSSelectorFromString(@"createSceneFromRemnant:withSettings:transitionContext:");
         if ([sceneManagerClass instancesRespondToSelector:remnantSelector]) {
-            MSHookMessageEx(sceneManagerClass,
+            NSLog(@"[PVX] hook 1 next");
+MSHookMessageEx(sceneManagerClass,
                             remnantSelector,
                             (IMP)&_po_hook_FBSceneManager_createSceneFromRemnant,
                             (IMP *)&_po_orig_FBSceneManager_createSceneFromRemnant);
         }
         SEL legacyRemnantSelector = NSSelectorFromString(@"createLegacySceneFromRemnant:withSettings:transitionContext:");
         if ([sceneManagerClass instancesRespondToSelector:legacyRemnantSelector]) {
-            MSHookMessageEx(sceneManagerClass,
+            NSLog(@"[PVX] hook 2 next");
+MSHookMessageEx(sceneManagerClass,
                             legacyRemnantSelector,
                             (IMP)&_po_hook_FBSceneManager_createLegacySceneFromRemnant,
                             (IMP *)&_po_orig_FBSceneManager_createLegacySceneFromRemnant);
@@ -1083,45 +1099,52 @@ static __attribute__((constructor)) void POInstallSpringBoardHooks(int __unused 
 
         Class _logos_class$_ungrouped$FBScene = objc_getClass("FBScene");
         {
-            MSHookMessageEx(_logos_class$_ungrouped$FBScene,
+            NSLog(@"[PVX] hook 3 next");
+MSHookMessageEx(_logos_class$_ungrouped$FBScene,
                             @selector(updateSettings:withTransitionContext:completion:),
                             (IMP)&_logos_method$_ungrouped$FBScene$updateSettings$withTransitionContext$completion$,
                             (IMP *)&_logos_orig$_ungrouped$FBScene$updateSettings$withTransitionContext$completion$);
         }
         {
-            MSHookMessageEx(_logos_class$_ungrouped$FBScene, @selector(updateSettings:withTransitionContext:),
+            NSLog(@"[PVX] hook 4 next");
+MSHookMessageEx(_logos_class$_ungrouped$FBScene, @selector(updateSettings:withTransitionContext:),
                             (IMP)&_logos_method$_ungrouped$FBScene$updateSettings$withTransitionContext$,
                             (IMP *)&_logos_orig$_ungrouped$FBScene$updateSettings$withTransitionContext$);
         }
         Class _logos_class$_ungrouped$UIMutableApplicationSceneSettings =
             objc_getClass("UIMutableApplicationSceneSettings");
         {
-            MSHookMessageEx(_logos_class$_ungrouped$UIMutableApplicationSceneSettings,
+            NSLog(@"[PVX] hook 5 next");
+MSHookMessageEx(_logos_class$_ungrouped$UIMutableApplicationSceneSettings,
                             @selector(setDeactivationReasons:),
                             (IMP)&_logos_method$_ungrouped$UIMutableApplicationSceneSettings$setDeactivationReasons$,
                             (IMP *)&_logos_orig$_ungrouped$UIMutableApplicationSceneSettings$setDeactivationReasons$);
         }
         {
-            MSHookMessageEx(_logos_class$_ungrouped$UIMutableApplicationSceneSettings, @selector(setForeground:),
+            NSLog(@"[PVX] hook 6 next");
+MSHookMessageEx(_logos_class$_ungrouped$UIMutableApplicationSceneSettings, @selector(setForeground:),
                             (IMP)&_logos_method$_ungrouped$UIMutableApplicationSceneSettings$setForeground$,
                             (IMP *)&_logos_orig$_ungrouped$UIMutableApplicationSceneSettings$setForeground$);
         }
         {
-            MSHookMessageEx(_logos_class$_ungrouped$UIMutableApplicationSceneSettings, @selector(setBackgrounded:),
+            NSLog(@"[PVX] hook 7 next");
+MSHookMessageEx(_logos_class$_ungrouped$UIMutableApplicationSceneSettings, @selector(setBackgrounded:),
                             (IMP)&_logos_method$_ungrouped$UIMutableApplicationSceneSettings$setBackgrounded$,
                             (IMP *)&_logos_orig$_ungrouped$UIMutableApplicationSceneSettings$setBackgrounded$);
         }
         Class mainWorkspaceClass = objc_getClass("SBMainWorkspace");
         SEL handleOpenSelector = NSSelectorFromString(@"systemService:handleOpenApplicationRequest:withCompletion:");
         if ([mainWorkspaceClass instancesRespondToSelector:handleOpenSelector]) {
-            MSHookMessageEx(mainWorkspaceClass,
+            NSLog(@"[PVX] hook 8 next");
+MSHookMessageEx(mainWorkspaceClass,
                             handleOpenSelector,
                             (IMP)&POHookSBMainWorkspaceHandleOpenApplicationRequest,
                             (IMP *)&POOriginalSBMainWorkspaceHandleOpenApplicationRequest);
         }
         SEL trustedOpenSelector = NSSelectorFromString(@"_handleTrustedOpenRequestForApplication:options:activationSettings:origin:withResult:");
         if ([mainWorkspaceClass instancesRespondToSelector:trustedOpenSelector]) {
-            MSHookMessageEx(mainWorkspaceClass,
+            NSLog(@"[PVX] hook 9 next");
+MSHookMessageEx(mainWorkspaceClass,
                             trustedOpenSelector,
                             (IMP)&POHookSBMainWorkspaceHandleTrustedOpenApplicationRequest,
                             (IMP *)&POOriginalSBMainWorkspaceHandleTrustedOpenApplicationRequest);
@@ -1129,14 +1152,16 @@ static __attribute__((constructor)) void POInstallSpringBoardHooks(int __unused 
         SEL toAppsInitSelector = NSSelectorFromString(@"initWithTransitionRequest:");
         Class toAppsTransactionClass = objc_getClass("SBToAppsWorkspaceTransaction");
         if ([toAppsTransactionClass instancesRespondToSelector:toAppsInitSelector]) {
-            MSHookMessageEx(toAppsTransactionClass,
+            NSLog(@"[PVX] hook 10 next");
+MSHookMessageEx(toAppsTransactionClass,
                             toAppsInitSelector,
                             (IMP)&POHookSBToAppsWorkspaceTransactionInit,
                             (IMP *)&POOriginalSBToAppsWorkspaceTransactionInit);
         }
         Class appToAppTransactionClass = objc_getClass("SBAppToAppWorkspaceTransaction");
         if ([appToAppTransactionClass instancesRespondToSelector:toAppsInitSelector]) {
-            MSHookMessageEx(appToAppTransactionClass,
+            NSLog(@"[PVX] hook 11 next");
+MSHookMessageEx(appToAppTransactionClass,
                             toAppsInitSelector,
                             (IMP)&POHookSBAppToAppWorkspaceTransactionInit,
                             (IMP *)&POOriginalSBAppToAppWorkspaceTransactionInit);
@@ -1144,25 +1169,29 @@ static __attribute__((constructor)) void POInstallSpringBoardHooks(int __unused 
 
         Class _logos_class$_ungrouped$SpringBoard = objc_getClass("SpringBoard");
         {
-            MSHookMessageEx(_logos_class$_ungrouped$SpringBoard, @selector(applicationDidFinishLaunching:),
+            NSLog(@"[PVX] hook 12 next");
+MSHookMessageEx(_logos_class$_ungrouped$SpringBoard, @selector(applicationDidFinishLaunching:),
                             (IMP)&_logos_method$_ungrouped$SpringBoard$applicationDidFinishLaunching$,
                             (IMP *)&_logos_orig$_ungrouped$SpringBoard$applicationDidFinishLaunching$);
         }
         {
-            MSHookMessageEx(
+            NSLog(@"[PVX] hook 13 next");
+MSHookMessageEx(
                 _logos_class$_ungrouped$SpringBoard,
                 NSSelectorFromString(@"noteInterfaceOrientationChanged:duration:updateMirroredDisplays:force:logMessage:"),
                 (IMP)&_logos_method$_ungrouped$SpringBoard$noteInterfaceOrientationChanged$duration$updateMirroredDisplays$force$logMessage$,
                 (IMP *)&_logos_orig$_ungrouped$SpringBoard$noteInterfaceOrientationChanged$duration$updateMirroredDisplays$force$logMessage$);
         }
         {
-            MSHookMessageEx(_logos_class$_ungrouped$SpringBoard, NSSelectorFromString(@"takeScreenshot"),
+            NSLog(@"[PVX] hook 14 next");
+MSHookMessageEx(_logos_class$_ungrouped$SpringBoard, NSSelectorFromString(@"takeScreenshot"),
                             (IMP)&_logos_method$_ungrouped$SpringBoard$takeScreenshot,
                             (IMP *)&_logos_orig$_ungrouped$SpringBoard$takeScreenshot);
         }
         Class _logos_class$_ungrouped$SBHomeHardwareButton = objc_getClass("SBHomeHardwareButton");
         {
-            MSHookMessageEx(_logos_class$_ungrouped$SBHomeHardwareButton, NSSelectorFromString(@"singlePressUp:"),
+            NSLog(@"[PVX] hook 15 next");
+MSHookMessageEx(_logos_class$_ungrouped$SBHomeHardwareButton, NSSelectorFromString(@"singlePressUp:"),
                             (IMP)&_logos_method$_ungrouped$SBHomeHardwareButton$singlePressUp$,
                             (IMP *)&_logos_orig$_ungrouped$SBHomeHardwareButton$singlePressUp$);
         }
@@ -1170,11 +1199,15 @@ static __attribute__((constructor)) void POInstallSpringBoardHooks(int __unused 
     // jinsb port: SpringBoard is already running, so do the launch-time setup
     // now (delayed, like MilkyWay), and re-apply when the app's Tweaks tab
     // changes a PullOverX setting (rl_pref_changed, RLTweak.h).
+    NSLog(@"[PVX] all hooks installed, pref watcher next");
     rl_pref_changed("PullOverX", ^{
         dispatch_async(dispatch_get_main_queue(), ^{ POApplyCurrentSettings(); });
     });
+    NSLog(@"[PVX] ctor done, delayed start scheduled");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        @try { POStartPullOver(); } @catch (__unused NSException *e) {}
+        NSLog(@"[PVX] delayed start firing");
+        @try { POStartPullOver(); } @catch (NSException *e) { NSLog(@"[PVX] start exception %@", e); }
+        NSLog(@"[PVX] delayed start returned");
     });
 }
