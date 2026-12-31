@@ -1,22 +1,18 @@
-// HighFPSNative - force 120Hz in SpringBoard, CAHighFPS-style (PoomSmart/CAHighFPS principle,
-// reimplemented for jinsb's built-in tweak channel; not copied code).
-//
-// v3 (2026-12-31): SpringBoard still died returning home with the v2 hooks. Hook bodies run
-// in the jinsb app and every call crosses the bridge, so this version keeps only the
-// cheapest, safest hooks and drops the struct-argument ones entirely:
-//   KEPT  CADisplayLink setFrameInterval: -> 1            (NSInteger arg)
-//   KEPT  CADisplayLink setPreferredFramesPerSecond: -> 120 (NSInteger arg)
-//   KEPT  NSBundle CADisableMinimumFrameDurationOnPhone -> YES (解除 60Hz 限制, key step)
-//   DROPPED CADisplayLink/CAAnimation setPreferredFrameRateRange: (CAFrameRateRange struct
-//           arg crossing the bridge on the animation hot path - prime crash suspect)
-// The integer setters alone request 120; with the minimum-frame-duration clamp answered
-// YES, QuartzCore does not press that back to 60. Each hook logs once on first call so a
-// crash log shows which hooks were actually exercised. Existing display links keep their
-// old rate until recreated: re-inject / respring after toggling.
+// HighFPSNative v4 (prepared 2026-12-31, NOT pushed/compiled yet)
+// Changes vs v3 (no crash, max 60) and v1/v2 (120 hooks, crash returning home):
+// 1. Add back ONLY CADisplayLink setPreferredFrameRateRange: (the effective key),
+//    do NOT hook CAAnimation's range setter (animation hot path, bulk-created
+//    when returning home - prime crash suspect in v1/v2).
+// 2. Range follows CAHighFPS for display-max: minimum 30, preferred/maximum 120
+//    (v1/v2 used minimum 80; FPSNative meter link also uses 80/120/120).
+// 3. setPreferredFramesPerSecond: -> 0 (= display maximum, CAHighFPS way)
+//    instead of 120. QuartzCore on phone otherwise raises a 120 request to a
+//    60Hz interval unless CADisableMinimumFrameDurationOnPhone is YES.
+// 4. Keep NSBundle CADisableMinimumFrameDurationOnPhone -> YES (解除60限制, 不去掉).
+// 5. Range hook logs first call only, with incoming values, for crash定位.
 #import <QuartzCore/QuartzCore.h>
 
-static NSInteger hfCachedFPS = 120;
-static BOOL hfLoggedInterval, hfLoggedFPS, hfLoggedBundle;
+static BOOL hfLoggedInterval, hfLoggedFPS, hfLoggedRange, hfLoggedBundle;
 
 %hook CADisplayLink
 - (void)setFrameInterval:(NSInteger)interval {
@@ -25,7 +21,12 @@ static BOOL hfLoggedInterval, hfLoggedFPS, hfLoggedBundle;
 }
 - (void)setPreferredFramesPerSecond:(NSInteger)fps {
     if (!hfLoggedFPS) { hfLoggedFPS = YES; rl_log(@"[HighFPSNative] setPreferredFramesPerSecond first call"); }
-    %orig(hfCachedFPS);
+    %orig(0);
+}
+- (void)setPreferredFrameRateRange:(CAFrameRateRange)range {
+    if (!hfLoggedRange) { hfLoggedRange = YES; rl_log(@"[HighFPSNative] setPreferredFrameRateRange first call min=%.0f max=%.0f pref=%.0f", range.minimum, range.maximum, range.preferred); }
+    if (range.preferred >= 120) { %orig(range); return; }
+    %orig(CAFrameRateRangeMake(30, 120, 120));
 }
 %end
 
@@ -42,8 +43,5 @@ static BOOL hfLoggedInterval, hfLoggedFPS, hfLoggedBundle;
 %end
 
 %ctor {
-    double v = rl_pref_double("HighFPSNative", "fps");
-    if (v < 60 || v > 120) v = 120;
-    hfCachedFPS = (NSInteger)v;
-    rl_log(@"[HighFPSNative] forcing %ld Hz (minimal hooks, no struct range)", (long)hfCachedFPS);
+    rl_log(@"[HighFPSNative] v4 forcing 120 Hz (displaylink range only, no CAAnimation hook)");
 }
