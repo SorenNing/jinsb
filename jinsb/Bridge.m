@@ -385,7 +385,11 @@ static uint64_t export_depth(id o, NSMutableArray *owned, int depth) {
     RLProxy *px = rl_as_proxy(o); if (px) return px.remote;
     if (object_isClass(o)) return rl_remote_class((Class)o);
     uint64_t r = 0; int temp = 1;
-    if ([o isKindOfClass:NSClassFromString(@"NSBlock")]) { r = rl_block_export(o); if (!r) rl_log(@"[BRIDGE] a block could not be passed to SpringBoard (nil sent instead)"); }
+    if ([o isKindOfClass:NSClassFromString(@"NSBlock")]) {
+        r = rl_block_export(o);
+        if (!r) rl_log(@"[BRIDGE] a block could not be passed to SpringBoard (nil sent instead)");
+        else if (!rl_block_local(r)) temp = 0;      // SpringBoard's own block is already owned there
+    }
     else if ([o isKindOfClass:NSString.class]) {
         NSData *d = [(NSString *)o dataUsingEncoding:NSUTF8StringEncoding]; uint64_t t; void *l = rl_scratch(d.length + 1, &t); memcpy(l, d.bytes, d.length);
         r = rl_c("CFStringCreateWithBytes", 5, 0ull, t, (uint64_t)d.length, 0x08000100ull, 0ull);

@@ -28,7 +28,26 @@ static NSDictionary *row(NSString *key, NSString *title, PrefKind kind, id def, 
 #define CH(k, t, d, ...)            row(k, t, PrefChoice, d, @{ @"options": @[__VA_ARGS__] })
 #define NOTE(t)                     row(@"", t, PrefNote, @"", nil)
 
+static NSDictionary *group(NSString *title, NSDictionary *first) {
+    NSMutableDictionary *item = [first mutableCopy];
+    item[@"group"] = title;
+    return item;
+}
+
+static NSDictionary *appList(NSString *key, NSString *title, BOOL ordered) {
+    return row(key, title, PrefText, @"", @{@"appPicker": @YES, @"ordered": @(ordered)});
+}
+
+static NSDictionary *poInfoRow(NSString *title, NSString *subtitle) {
+    return row(@"", title, PrefNote, @"", @{@"poSubtitle": subtitle});
+}
+
+static NSDictionary *poLink(NSString *title, NSString *avatar, NSString *url) {
+    return row(@"", title, PrefNote, @"", @{@"poURL": url, @"poAvatar": avatar});
+}
+
 static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
+    extern NSString *ADLocalizedString(NSString *key);
     static NSDictionary *schema; static dispatch_once_t once;
     dispatch_once(&once, ^{ schema = @{
         @"2nd": @[
@@ -38,6 +57,13 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
             SL(@"dateSize", @"Date size", 8, 5, 16, 0.5),
             CH(@"timeWeight", @"Time weight", @"Semibold", @"Regular", @"Medium", @"Semibold", @"Bold"),
             NOTE(@"Formats use the Unicode date patterns: HH:mm, h:mm a, E dd/MM/yyyy, EEEE d MMM, ..."),
+        ],
+        @"AppData": @[
+            SW(@"SwipeUpEnabled", ADLocalizedString(@"Swipe Up on Icon"), YES),
+            SW(@"ForceTouchMenuEnabled", ADLocalizedString(@"Long Press on Icon"), NO),
+            CH(@"kAppearance", ADLocalizedString(@"Appearance"), @"Dark", @"Dark", @"Light", @"Automatic"),
+            CH(@"PreferredFileManager", ADLocalizedString(@"File manager"), @"Filza", @"Filza", @"Fila"),
+            NOTE(ADLocalizedString(@"Keep at least one way to open AppData enabled. The file manager preference applies when both Filza and Fila are installed.")),
         ],
         @"NetHUD": @[
             CH(@"form", @"Layout", @"Automatic", @"Automatic", @"Beside the bell", @"One line at the top"),
@@ -84,6 +110,41 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
             row(@"effect", @"Effect", PrefChoice, @"Cube", @{ @"options": jinsb_cylinder_options() }),
             NOTE(@"Swipe between home screen pages. The effect is recorded for your icon layout and recorded again when the layout changes; it stays until a respring. Effects by the authors of Cylinder and Cylinder Reborn."),
         ],
+        @"PullOverX": @[
+            poInfoRow(@"PullOver X", @"Simple floating windows for multitasking on iOS"),
+            SW(@"enabled", @"Enable Floating Window", YES),
+
+            group(@"Quick Switch", CH(@"style", @"App display", @"Recent Apps", @"Recent Apps", @"Favorite Apps")),
+            SL(@"quickSwitchAppSlots", @"Application slots", 8, 1, 99, 1),
+            SL(@"recentAppsCount", @"Recent apps", 12, 1, 99, 1),
+            appList(@"favorites", @"Select Favorite Apps", YES),
+            NOTE(@"Touch and hold the handle, then slide to select an app."),
+
+            group(@"Appearance", SW(@"hideOnScreenshot", @"Hide handle when taking a screenshot", YES)),
+            SL(@"handleSize", @"Handle size", 34, 34, 50, 1),
+            SL(@"nubHiddenPercentage", @"Hidden portion", 67, 0, 80, 1),
+
+            group(@"Behavior", SW(@"handleActivationGuard", @"Handle activation guard", NO)),
+            SW(@"autoNub", @"Auto-nub handle when inactive", NO),
+            SL(@"autoNub-time", @"Nub after (seconds)", 0, 0, 120, 1),
+            SW(@"leftHanded", @"Left-handed", NO),
+
+            group(@"Landscape and Keyboard", CH(@"landscapeBehavior", @"When landscape", @"Rotate", @"Rotate", @"Lock", @"Hide")),
+            CH(@"landscapeWindowRatio", @"Landscape floating window ratio", @"Original", @"Original", @"9:16", @"3:4"),
+            SW(@"keyboardAvoiding", @"Keyboard avoiding", YES),
+            SW(@"landscapeKeyboardZoom", @"Enlarge keyboard in landscape", YES),
+
+            group(@"Feedback", SW(@"hapticFeedback", @"Haptic feedback", YES)),
+            SW(@"soundFeedback", @"Sound feedback", YES),
+
+            group(@"App Links", SW(@"externalURLRoutingEnabled", @"URL routing", NO)),
+            appList(@"externalURLRoutingWhitelist", @"URL Routing Allowlist", NO),
+            NOTE(@"When URL routing is on, links to selected apps can open in a floating window."),
+
+            group(@"More Information", poLink(@"Follow @c1d3rDev (Original Developer)", @"c1d3rDev", @"https://twitter.com/c1d3rdev")),
+            poLink(@"mlgm (Current Developer)", @"mlgm", @"https://x.com/mlgm66"),
+            NOTE(@"This version was modified by mlgm based on PullOver Pro."),
+        ],
     }; });
     return schema;
 }
@@ -114,13 +175,24 @@ static void notify(NSString *tweak) {
         @synchronized (gPending) { [gPending removeObject:tweak]; }
         if (!g_rl_ready) return;                    // nothing runs in SpringBoard yet: the tweak reads the value when it starts
         NSArray *handlers; @synchronized (gHandlers) { handlers = [gHandlers[tweak] copy]; }
-        for (void (^h)(void) in handlers) { @try { h(); } @catch (id e) { rl_log(@"[PREFS] exception in %@'s handler: %@", tweak, e); } }
+        for (void (^h)(void) in handlers) { @try { h(); } @catch (__unused id e) { rl_log(@"[PREFS] exception in %@'s handler", tweak); } }
     });
 }
+void prefs_store(NSString *tweak, NSString *key, id value) {
+    if (!tweak || !key) return;
+    NSString *name = store_key(tweak, key);
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if ([tweak isEqualToString:@"PullOverX"]) {
+        id current = [defaults objectForKey:name];
+        if (current == value || [current isEqual:value]) return;
+    }
+    if (value) [defaults setObject:value forKey:name];
+    else [defaults removeObjectForKey:name];
+}
+
 void prefs_set(NSString *tweak, NSString *key, id value) {
     if (!tweak || !key) return;
-    if (value) [NSUserDefaults.standardUserDefaults setObject:value forKey:store_key(tweak, key)];
-    else [NSUserDefaults.standardUserDefaults removeObjectForKey:store_key(tweak, key)];
+    prefs_store(tweak, key, value);
     notify(tweak);
 }
 void prefs_reset(NSString *tweak) {
@@ -152,12 +224,8 @@ static NSDictionary *stored(void) {
     for (NSString *k in all) if (ours(k)) m[k] = all[k]; return m;
 }
 void prefs_keep_copy(void) {
-    NSDictionary *copy = [NSDictionary dictionaryWithContentsOfFile:copy_path()], *now = stored(); int restored = 0;
-    for (NSString *k in copy) if (ours(k) && !now[k]) { [NSUserDefaults.standardUserDefaults setObject:copy[k] forKey:k]; restored++; }
-    rl_log(@"[PREFS] %lu settings stored%@", (unsigned long)now.count, restored ? [NSString stringWithFormat:@", %d more were missing and came back from the copy", restored] : @"");
-    NSMutableArray *list = [NSMutableArray array]; NSDictionary *have = stored();      // (for reports of lost settings; not the addresses of the sources)
-    for (NSString *k in [have.allKeys sortedArrayUsingSelector:@selector(compare:)]) if (![k isEqualToString:@"sources"]) [list addObject:[NSString stringWithFormat:@"%@=%@", k, have[k]]];
-    rl_log(@"[PREFS] %@", [list componentsJoinedByString:@", "]);
+    NSDictionary *copy = [NSDictionary dictionaryWithContentsOfFile:copy_path()], *now = stored();
+    for (NSString *k in copy) if (ours(k) && !now[k]) [NSUserDefaults.standardUserDefaults setObject:copy[k] forKey:k];
     __block NSDictionary *last = stored(); static dispatch_queue_t q; q = dispatch_queue_create("rl.settings", DISPATCH_QUEUE_SERIAL);
     [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
         dispatch_async(q, ^{ NSDictionary *d = stored(); if ([d isEqual:last]) return; last = d; [d writeToFile:copy_path() atomically:YES]; }); }];

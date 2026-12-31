@@ -184,7 +184,7 @@
 					"-Wl,-sectcreate,__HWX,__zero_s6,$(SRCROOT)/jinsb/terminus/resources/zero_s6_template.hwx",
 					"-Wl,-sectcreate,__HWX,__zero_s9,$(SRCROOT)/jinsb/terminus/resources/zero_s9_template.hwx",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.jinsb;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mlgm.jinsb;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -238,7 +238,7 @@
 					"-Wl,-sectcreate,__HWX,__zero_s6,$(SRCROOT)/jinsb/terminus/resources/zero_s6_template.hwx",
 					"-Wl,-sectcreate,__HWX,__zero_s9,$(SRCROOT)/jinsb/terminus/resources/zero_s9_template.hwx",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.jinsb;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mlgm.jinsb;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;

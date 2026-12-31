@@ -19,6 +19,8 @@ iOS 27.0 - 27.2.1, and the betas from 27.0 beta 3 to 27.2.
 | NetHUD | upload and download speed in the status bar |
 | 2nd | date under the status bar clock |
 | MilkyWay | apps in floating windows, opened by a long press in the app switcher |
+| PullOverX | long press the edge handle to open recent or favorite apps in a floating window |
+| AppData | swipe up on an app icon to view app details and open its folders in Filza or Fila |
 | Atria | home screen layout; off by default |
 | Dock5 | five icons in the dock; iPhone Duo only |
 | DuoMirror | for the left hand: dock on the left edge, and Reachability; iPhone Duo only |

@@ -401,7 +401,9 @@ static void rl_orig_dispatch(uint64_t stub, uint8_t *frame, uint8_t *ret) {
     rl_ent *h = stub < RL_MAXSTUB && g_stub_ent[stub] >= 0 ? &g_ent[g_stub_ent[stub]] : NULL; memset(ret, 0, RL_FRAME);
     if (!h || !h->installed || !h->lay) { rl_log(@"[HOOK] %%orig of %s before the hook is installed", h ? h->sel : "?"); return; }
     id selfobj = (__bridge id)(void *)RL_X(frame, 0); uint64_t r = h->meta ? rl_remote_class((Class)selfobj) : rl_export(selfobj, nil);
-    rl_call_from_local(h->lay, 2, rl_fn("objc_msgSend"), r, h->alias, 0, frame, ret, h->fam, selfobj, h->sel);
+    uint64_t orig = h->orig ? g_pump_sign(h->orig & USTRIP) : 0;
+    if (!orig) { rl_log(@"[HOOK] %%orig of %s has no original implementation", h->sel); return; }
+    rl_call_from_local(h->lay, 2, orig, r, h->rsel, 0, frame, ret, h->fam, selfobj, h->sel);
 }
 static void rl_blk_dispatch(uint8_t *frame, uint8_t *ret) {       // x0 = the local block made by rl_block_import
     void **cap = (void **)((uint8_t *)RL_X(frame, 0) + sizeof(blk_hdr)); RLProxy *p = nil; NSString *sig = nil; NSNumber *fn = nil; memset(ret, 0, RL_FRAME);
@@ -688,9 +690,18 @@ uint64_t rl_block_export(id blk) {
     if (deadman_setup()) return 0;
     pthread_mutex_lock(&g_blklock); int k = -1; double now = CFAbsoluteTimeGetCurrent();
     for (int i = 0; i < BLK_MAX; i++) { blk_slot *b = &g_bs[i]; blk_hdr *rb = (blk_hdr *)(g_pumpB.L + BLK_OFF + i * BLK_SIZE);
-        if (b->local && !b->busy && now - b->last > 2 && (rb->flags & 0xfffe) == 2) { CFRelease(b->local); b->local = NULL; g_ent[b->ent].blk = NULL; g_ent[b->ent].installed = 0; }     // SpringBoard has let go of it
+        if (b->local && !b->busy && now - b->last > 0.05 && (rb->flags & 0xfffe) == 2) { CFRelease(b->local); b->local = NULL; g_ent[b->ent].blk = NULL; g_ent[b->ent].installed = 0; }     // SpringBoard has let go of it
         if (!b->local && k < 0) k = i; }
-    if (k < 0) { pthread_mutex_unlock(&g_blklock); rl_log(@"[HOOK] all %d block slots are held by SpringBoard", BLK_MAX); return 0; }
+    if (k < 0) {
+        int busy = 0, retained = 0, grace = 0;
+        for (int j = 0; j < BLK_MAX; j++) if (g_bs[j].local) {
+            blk_hdr *bj = (blk_hdr *)(g_pumpB.L + BLK_OFF + j * BLK_SIZE);
+            if (g_bs[j].busy) busy++; else if ((bj->flags & 0xfffe) != 2) retained++; else grace++;
+        }
+        pthread_mutex_unlock(&g_blklock);
+        rl_log(@"[HOOK] all %d block slots are held (busy %d, retained %d, grace %d)", BLK_MAX, busy, retained, grace);
+        return 0;
+    }
     blk_slot *b = &g_bs[k]; uint64_t T = g_pumpB.T + BLK_OFF + k * BLK_SIZE; uint8_t *l = g_pumpB.L + BLK_OFF + k * BLK_SIZE; blk_hdr *rb = (blk_hdr *)l;
     if (!b->live) {     // first use of the slot: the parts that never change
         int e = ent_new(), gk = e < 0 ? -1 : gate_alloc(e); if (gk < 0 || gate_set(gk, retzero())) { pthread_mutex_unlock(&g_blklock); return 0; }
@@ -705,6 +716,11 @@ uint64_t rl_block_export(id blk) {
 }
 id rl_block_import(uint64_t r, int owned) {
     if (!r) return nil; id mine = rl_block_local(r); if (mine) return mine;
+    if (!owned) {       // copy a block of SpringBoard so a stack block stays valid after its frame returns
+        uint64_t copy = rl_c("_Block_copy", 1, r);
+        if (!copy) return nil;
+        r = copy; owned = 1;
+    }
     RLProxy *p = [RLProxy proxyWithRemote:r owned:owned]; if (!p) return nil;
     NSString *s0 = rl_string(rl_c("_Block_signature", 1, r)), *sig = clean_sig(s0.UTF8String);
     uint64_t t; uint64_t *l = rl_scratch(8, &t); rl_c("memcpy", 3, t, r + 16, 8ull); uint64_t inv = *l & USTRIP; if (!inv) return nil;
@@ -728,7 +744,7 @@ static int install(int i) {
     char an[200]; snprintf(an, sizeof an, "rl_orig_%d_%s", i, h->sel); h->alias = rl_c("sel_registerName", 1, rl_cstr(an)); h->orig = rl_c("method_getImplementation", 1, m);
     if (h->gk < 0) h->gk = gate_alloc(i);
     if (!h->orig || !h->alias || h->gk < 0 || gate_set(h->gk, h->orig)) { rl_log(@"[HOOK] %s: could not be prepared - hook skipped", h->sel); return -1; }
-    rl_c("class_addMethod", 4, h->rcls, h->alias, h->orig, rtypes);
+    rl_c("class_replaceMethod", 4, h->rcls, h->alias, h->orig, rtypes);
     h->fimp = g_pump_sign(g_st[h->gk].x); if (!h->fimp) return -1;
     h->installed = 1; rl_c("class_replaceMethod", 4, h->rcls, h->rsel, h->fimp, rtypes); h->rmethod = rl_c("class_getInstanceMethod", 2, h->rcls, h->rsel);
     rl_log(@"[HOOK] %c[%s %s] hooked (types %s)", h->meta ? '+' : '-', h->cname, h->sel, h->types); return 0;
