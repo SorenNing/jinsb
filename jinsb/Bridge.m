@@ -139,6 +139,26 @@ static const char *types_for(uint64_t rcls, SEL sel) {
         @synchronized (g_typecache) { if (!g_typecache[key]) g_typecache[key] = t ?: @""; t = g_typecache[key]; } }
     return t.length ? t.UTF8String : NULL;
 }
+// A method the class does not have but the object forwards (UITextField passes setKeyboardType: and the other text
+// input traits on to an object of its own): the object's own signature says how it is called.
+static int rooted_in_nsobject(uint64_t rcls) {       // asked once per class
+    caches(); NSString *key = [NSString stringWithFormat:@"%llx root", rcls]; NSString *known; @synchronized (g_typecache) { known = g_typecache[key]; }
+    if (!known) { uint64_t c = rcls, up; int n = 0; while (n++ < 64 && (up = rl_c("class_getSuperclass", 1, c))) c = up;
+        known = c == rl_class("NSObject") ? @"y" : @"n"; @synchronized (g_typecache) { g_typecache[key] = known; } }
+    return [known isEqualToString:@"y"];
+}
+// Only for objects under NSObject: an NSProxy without a signature for the method answers both questions below with an
+// exception, and that ends SpringBoard (seen in 1.0.9 when the phone was unlocked with a MilkyWay window open).
+static const char *types_forwarded(uint64_t r, uint64_t rcls, SEL sel) {
+    if (!r || !rcls || !rooted_in_nsobject(rcls)) return NULL; const char *name = sel_getName(sel);
+    if (!(rl_m(r, "respondsToSelector:", 1, rl_sel(name)) & 1)) return NULL;
+    uint64_t sig = rl_m_retained(r, "methodSignatureForSelector:", 1, rl_sel(name)); if (!sig) return NULL;
+    NSMutableString *t = [NSMutableString stringWithString:rl_string(rl_m(sig, "methodReturnType", 0)) ?: @""]; uint64_t n = rl_m(sig, "numberOfArguments", 0); int ok = t.length && n >= 2 && n <= 14;
+    for (uint64_t i = 0; ok && i < n; i++) { NSString *arg = rl_string(rl_m(sig, "getArgumentTypeAtIndex:", 1, i)); if (arg.length) [t appendString:arg]; else ok = 0; }
+    rl_release_later(sig); if (!ok) return NULL;
+    @synchronized (g_typecache) { g_typecache[[NSString stringWithFormat:@"%llx %s", rcls, name]] = [t copy]; }
+    return types_for(rcls, sel);
+}
 static void types_flush(void) { caches(); @synchronized (g_typecache) { for (NSString *k in g_typecache.allKeys) if (![g_typecache[k] length]) [g_typecache removeObjectForKey:k]; } }      // methods were added: forget the misses
 
 // ---------------- argument layout ----------------
@@ -537,7 +557,9 @@ static id np_alloc(Class c) { static IMP imp; SEL s = sel_registerName("allocWit
 - (uint64_t)rcls { uint64_t r = self.remote; if (r && !_rcls) _rcls = rl_c("object_getClass", 1, r); return _rcls; }
 - (twin_t *)twin { return (_flags & F_SHADOW) ? twin_nearest(object_getClass(self)) : NULL; }
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)sel {
-    const char *t = types_for([self rcls], sel); if (!t) { rl_log(@"[BRIDGE] %@ has no method %s", self, sel_getName(sel)); return nil; }
+    const char *t = types_for([self rcls], sel); if (!t && ![self twin]) t = types_forwarded(self.remote, [self rcls], sel);
+    if (!t) { uint64_t rc = [self rcls]; const char *own = sel_getName(sel);
+        rl_log(@"[BRIDGE] %@ (class %@%s) has no method %s", self, rc ? rl_string(rl_c("class_getName", 1, rc)) : @"?", rc && !rooted_in_nsobject(rc) ? ", not an NSObject" : "", own); return nil; }
     return [NSMethodSignature signatureWithObjCTypes:t];
 }
 // A message that arrives here was not implemented by the tweak class itself, or it is the tweak's [super ...]:

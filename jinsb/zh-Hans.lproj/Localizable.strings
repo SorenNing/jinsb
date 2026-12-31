@@ -34,12 +34,13 @@
 "This source could not be read: %@." = "无法读取此源：%@。";
 "This source has no tweaks." = "此源没有插件。";
 "Add a source" = "添加源";
-"The address of a source. Tweaks from a source work on SpringBoard like the built-in ones: add only sources you trust." = "输入源的地址。来自源的插件与内置插件一样作用于 SpringBoard：请只添加您信任的源。";
+"The address of a source. Tweaks from a source work on SpringBoard like the built-in ones: add only sources you trust. Cydia and Sileo repos do not work." = "输入源的地址。来自源的插件与内置插件一样作用于 SpringBoard：请只添加您信任的源。不支持 Cydia 和 Sileo 源。";
 "Add" = "添加";
 "Not added" = "未添加";
 "Cancel" = "取消";
 "Pull down to check the sources again. Swipe a source to remove it; its installed tweaks stay." = "下拉可刷新源。左滑可移除源，已安装的插件会保留。";
-"Not reachable: %@" = "无法连接：%@";
+"Not usable: %@" = "无法使用：%@";
+"not a jinsb source (Cydia and Sileo repos do not work here)" = "不是 jinsb 源（Cydia 和 Sileo 源不适用）";
 "%lu tweak" = "%lu 个插件";
 "%lu tweaks" = "%lu 个插件";
 "That is not a web address." = "这不是有效的网址。";

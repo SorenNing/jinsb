@@ -34,7 +34,7 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
         @"NetHUD": @[
             CH(@"form", @"布局", @"自动", @"自动", @"铃铛旁", @"顶部一行"),
             SL(@"fontSize", @"文字大小", 9, 6, 14, 0.5),
-            SL(@"topOffset", @"距顶部距离", 2, 0, 30, 1),
+            SL(@"topOffset", @"距顶部距离", 2, 0, 80, 1),
             NOTE(@"“自动”在 iPhone Duo 上是“铃铛旁”，其他设备上是顶部一行；布局在插件启动时选定。文字大小和距顶部距离只用于顶部一行布局，修改立即生效。"),
         ],
         @"DuoMirror": @[
@@ -125,4 +125,28 @@ int rl_pref_choice(const char *tweak, const char *key) {
     if (!tweak || !key) return -1;
     NSArray *options = find(@(tweak), @(key))[@"options"]; NSString *v = rl_pref_string(tweak, key);
     NSUInteger i = v ? [options indexOfObject:v] : NSNotFound; return i == NSNotFound ? -1 : (int)i;
+}
+
+// ---- a copy of the settings in a file of our own ----
+// Reported from an iPhone 11 with 27.0.1: every setting back to its default after a respring, although the app's
+// folder was untouched. So the settings (switches, tweak settings, sources) are also written to a file as soon as they
+// change, and what the defaults have lost is taken from there when the app starts.
+static NSString *copy_path(void) { NSString *d = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
+    [NSFileManager.defaultManager createDirectoryAtPath:d withIntermediateDirectories:YES attributes:nil error:nil]; return [d stringByAppendingPathComponent:@"settings.plist"]; }
+static BOOL ours(NSString *key) { return [key hasPrefix:@"pref."] || [key hasPrefix:@"tweak."] || [key hasPrefix:@"krw."] || [key isEqualToString:@"sources"]; }
+static NSDictionary *stored(void) {
+    NSDictionary *all = [NSUserDefaults.standardUserDefaults persistentDomainForName:NSBundle.mainBundle.bundleIdentifier] ?: @{}; NSMutableDictionary *m = [NSMutableDictionary dictionary];
+    for (NSString *k in all) if (ours(k)) m[k] = all[k]; return m;
+}
+void prefs_keep_copy(void) {
+    NSDictionary *copy = [NSDictionary dictionaryWithContentsOfFile:copy_path()], *now = stored(); int restored = 0;
+    for (NSString *k in copy) if (ours(k) && !now[k]) { [NSUserDefaults.standardUserDefaults setObject:copy[k] forKey:k]; restored++; }
+    rl_log(@"[PREFS] %lu settings stored%@", (unsigned long)now.count, restored ? [NSString stringWithFormat:@", %d more were missing and came back from the copy", restored] : @"");
+    NSMutableArray *list = [NSMutableArray array]; NSDictionary *have = stored();      // (for reports of lost settings; not the addresses of the sources)
+    for (NSString *k in [have.allKeys sortedArrayUsingSelector:@selector(compare:)]) if (![k isEqualToString:@"sources"]) [list addObject:[NSString stringWithFormat:@"%@=%@", k, have[k]]];
+    rl_log(@"[PREFS] %@", [list componentsJoinedByString:@", "]);
+    __block NSDictionary *last = stored(); static dispatch_queue_t q; q = dispatch_queue_create("rl.settings", DISPATCH_QUEUE_SERIAL);
+    [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        dispatch_async(q, ^{ NSDictionary *d = stored(); if ([d isEqual:last]) return; last = d; [d writeToFile:copy_path() atomically:YES]; }); }];
+    dispatch_async(q, ^{ [last writeToFile:copy_path() atomically:YES]; });
 }

@@ -17,6 +17,7 @@
     // If using a storyboard, the `window` property will automatically be initialized and attached to the scene.
     // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
     // two tabs: the log with the actions, and the tweaks with their settings (PrefsUI.m)
+    static dispatch_once_t once; dispatch_once(&once, ^{ prefs_keep_copy(); });
     UINavigationController *log = [[UINavigationController alloc] initWithRootViewController:[MainViewController new]];
     log.tabBarItem = [[UITabBarItem alloc] initWithTitle:T(@"Log") image:[UIImage systemImageNamed:@"text.alignleft"] tag:0];
     UINavigationController *tweaks = [[UINavigationController alloc] initWithRootViewController:[TweaksViewController new]];

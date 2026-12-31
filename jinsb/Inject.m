@@ -37,6 +37,8 @@
 
 extern void app_log(const char *line);
 extern kern_return_t bootstrap_look_up(mach_port_t bp, const char *name, mach_port_t *sp);
+#include <mach-o/loader.h>
+#include <sys/sysctl.h>
 extern mach_port_t bootstrap_port;
 static void L(NSString *f, ...) { va_list ap; va_start(ap, f); NSString *s = [[NSString alloc] initWithFormat:f arguments:ap]; va_end(ap); app_log(s.UTF8String); }
 
@@ -569,7 +571,13 @@ static int bootstrap_main(void) {
     pthread_t st; pthread_create(&st, NULL, (void *(*)(void *))rc_signer_entry, (void *)g_sg); usleep(100000);
     uint64_t SG = own_thread(st, NULL), J = SG + O->i_th_jop; CHECK(SG, "signer kernel thread");
     uint64_t own = inj_sign(1, 0x180001000ull, 0x1234);
-    CHECK(own != 0x180001000ull, "this app runs without pointer signing (it was re-signed as plain arm64, or its arm64e CPU subtype was changed): sign the IPA with a tool that keeps both slices of the binary as they are");
+    if (own == 0x180001000ull) {        // what is needed to tell a re-signed app from a device where this fails for another reason
+        extern const struct mach_header_64 _mh_execute_header; uint64_t mine[3] = {0}, here = 0x180001000ull; register uint64_t r0 __asm__("x0") = here, r1 __asm__("x1") = 0x1234;
+        __asm__(".long 0xdac10020" : "+r"(r0) : "r"(r1));         // pacia x0, x1 on this thread
+        kr(g_first + O->i_th_jop - 16, mine, 24); char m[32] = {0}; size_t n = sizeof m - 1; sysctlbyname("hw.machine", m, &n, NULL, 0);
+        L(@"[INJ] %s: running slice cpusubtype 0x%x, signed here 0x%llx, by the signer 0x%llx, own key selectors %llx %llx %llx", m, _mh_execute_header.cpusubtype, r0, own, mine[0], mine[1], mine[2]);
+    }
+    CHECK(own != 0x180001000ull, "this app runs as plain arm64, which cannot work. LiveContainer does that: install the IPA directly. If you did, your signing tool changed the binary: use one that keeps arm64e");
     if (kw("signer key selector", J, jop)) return -1;
     usleep(20000); uint64_t theirs = inj_sign(1, 0x180001000ull, 0x1234); CHECK(theirs && theirs != own, "signer key switch (%llx / %llx)", own, theirs); signer_for = jop;
     }

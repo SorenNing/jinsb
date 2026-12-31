@@ -52,7 +52,7 @@ NSString *app_log_text(void) { if (!gLog) return @""; @synchronized (gLog) { ret
         if (g_rl_ready && !g_rl_keepalive && !g_inj_local) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ rl_hooks_install_pending(); }); }];
     NSArray *args = NSProcessInfo.processInfo.arguments;
     { extern const void *_dyld_get_shared_cache_range(size_t *length); size_t len = 0; const void *b = _dyld_get_shared_cache_range(&len);
-      rl_log(@"[INJ] this app's shared cache: 0x%llx (slide 0x%llx, %zu MB)", (uint64_t)b, (uint64_t)b - 0x180000000ull, len >> 20); }
+      rl_log(@"[INJ] jinsb %@, this app's shared cache: 0x%llx (slide 0x%llx, %zu MB)", [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"], (uint64_t)b, (uint64_t)b - 0x180000000ull, len >> 20); }
     { extern int g_local_handoff; g_local_handoff = [args containsObject:@"handoff"]; }
     { extern int g_pump_loop; g_pump_loop = [args containsObject:@"pumploop"]; }
     if ([args containsObject:@"local"]) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{      // loopback: everything inside this app
@@ -64,7 +64,8 @@ NSString *app_log_text(void) { if (!gLog) return @""; @synchronized (gLog) { ret
     if ([args containsObject:@"respring"]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self respring]; });
 }
 - (void)refresh { NSString *t = app_log_text(); if (t.length > 60000) t = [t substringFromIndex:t.length - 60000]; _tv.text = t; [_tv scrollRangeToVisible:NSMakeRange(_tv.text.length, 0)]; }
-- (void)respring { respring_present(self); }
+// (the respring can take the app down before the system has written a setting changed a moment ago)
+- (void)respring { CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication); respring_present(self); }
 // The log file holds the earlier runs too: after a freeze or a restart it is the only record of the run that failed.
 - (void)shareLog:(UIBarButtonItem *)item {
     NSURL *file = [NSURL fileURLWithPath:[Docs() stringByAppendingPathComponent:@"jinsb_log.txt"]];

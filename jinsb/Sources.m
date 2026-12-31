@@ -92,7 +92,7 @@ static void fetch(NSString *url, void (^done)(void)) {
         @synchronized (gLock) {
             for (NSMutableDictionary *s in gSources) { if (![s[@"url"] isEqualToString:url]) continue;
                 if (data && apply_index(s, data)) { [s removeObjectForKey:@"error"]; s[@"fetched"] = NSDate.date; [data writeToFile:cache_path(url) atomically:YES]; }
-                else s[@"error"] = error ?: @"this is not a source (no repo.json with packages)"; }
+                else s[@"error"] = !error || [error hasSuffix:@" 404"] ? T(@"not a jinsb source (Cydia and Sileo repos do not work here)") : error; }
         }
         changed(); if (done) done();
     });

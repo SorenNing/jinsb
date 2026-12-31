@@ -2,6 +2,8 @@
 
 iOS 27.0 - 27.2.1.
 
+**Does not work in LiveContainer** (it converts the app to arm64). Install the IPA directly, with a signing tool that keeps arm64e.
+
 <img src="docs/duo_home.jpg" width="320" alt="iPhone Duo home screen with Atria, NetHUD and 2nd">
 
 ![status cluster on the iPhone Duo](docs/duo_cluster.png)

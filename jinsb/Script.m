@@ -19,6 +19,7 @@
 #import "Sources.h"
 #import <UIKit/UIKit.h>
 #import <JavaScriptCore/JavaScriptCore.h>
+extern id rl_object_for_pointer(const void *remote);       // TweakRT.m
 #include <objc/runtime.h>
 #include <sys/utsname.h>
 
@@ -93,6 +94,21 @@ static void num_set(char type, void *p, double v) {
     }
 }
 
+// A pointer that is no object (CGColor, CGPath, ...). As a JavaScript number it would be rounded: iPhones with memory
+// tagging have a tag in the top bits, which is more than the 53 bits a double keeps, and SpringBoard then crashed on a
+// slightly wrong address. So such a value goes through the script as an opaque object.
+@interface JSPtr : NSObject
+@property (nonatomic) uintptr_t p;
+@end
+@implementation JSPtr
+- (NSString *)description { return [NSString stringWithFormat:@"0x%lx", (unsigned long)_p]; }
+@end
+static JSValue *ptr_to_js(uintptr_t p, JSContext *c) {
+    if (p < (1ull << 53)) return [JSValue valueWithDouble:(double)p inContext:c];
+    JSPtr *o = [JSPtr new]; o.p = p; return [JSValue valueWithObject:o inContext:c];
+}
+static JSPtr *js_to_ptr(JSValue *v) { if (!v || !v.isObject || v.isNull || v.isArray) return nil; id o = v.toObject; return [o isKindOfClass:JSPtr.class] ? o : nil; }
+
 static JSValue *obj_to_js(id o, JSContext *c) {
     if (!o || o == NSNull.null) return [JSValue valueWithNullInContext:c];
     if (!rl_as_proxy(o) && !object_isClass(o)) {
@@ -111,6 +127,7 @@ static id js_to_obj(JSValue *v) {
     if (v.isNumber) return v.toNumber;
     if (v.isArray) { NSMutableArray *a = [NSMutableArray array]; NSUInteger n = [v[@"length"] toUInt32]; for (NSUInteger i = 0; i < n; i++) [a addObject:js_to_obj(v[i]) ?: NSNull.null]; return a; }
     if (v.isObject) {
+        JSPtr *ptr = js_to_ptr(v); if (ptr) return rl_object_for_pointer((const void *)ptr.p);
         JSValue *h = v[@"__h"];
         if (h && !h.isUndefined) { id box = h.toObject; return [box isKindOfClass:JSBox.class] ? ((JSBox *)box).obj : nil; }
         id box = v.toObject; if ([box isKindOfClass:JSBox.class]) return ((JSBox *)box).obj;
@@ -127,7 +144,7 @@ static JSValue *to_js(const char *type, const void *buf, JSContext *c, int famil
         case '@': case '#': { void *raw = *(void *const *)buf; id o = family ? (__bridge_transfer id)raw : (__bridge id)raw; return obj_to_js(o, c); }
         case ':': { SEL s = *(SEL const *)buf; return s ? [JSValue valueWithObject:@(sel_getName(s)) inContext:c] : [JSValue valueWithNullInContext:c]; }
         case '*': { const char *s = *(const char *const *)buf; return s ? [JSValue valueWithObject:@(s) inContext:c] : [JSValue valueWithNullInContext:c]; }
-        case '^': case '?': return [JSValue valueWithDouble:(double)*(const uintptr_t *)buf inContext:c];
+        case '^': case '?': return ptr_to_js(*(const uintptr_t *)buf, c);
         case 'B': return [JSValue valueWithBool:*(const uint8_t *)buf != 0 inContext:c];
         case '{': { field_t f[32]; int n = 0; if (!flatten(type, 0, f, &n, 32, NULL, NULL)) return [JSValue valueWithNullInContext:c];
             JSValue *a = [JSValue valueWithNewArrayInContext:c]; for (int i = 0; i < n; i++) a[i] = @(num_get(f[i].type, (const uint8_t *)buf + f[i].offset)); return a; }
@@ -144,7 +161,7 @@ static BOOL from_js(JSValue *v, const char *type, void *buf, NSMutableArray *kee
         case '#': { id o = v.isString ? (id)rl_getClass(v.toString.UTF8String) : js_to_obj(v); *(void **)buf = (__bridge void *)o; return YES; }
         case ':': { *(SEL *)buf = v.isString ? sel_registerName(v.toString.UTF8String) : NULL; return YES; }
         case '*': { NSString *s = v.isNull || v.isUndefined ? nil : v.toString; if (s) [keep addObject:s]; *(const char **)buf = s.UTF8String; return YES; }
-        case '^': case '?': *(uintptr_t *)buf = (uintptr_t)v.toDouble; return YES;
+        case '^': case '?': { JSPtr *ptr = js_to_ptr(v); *(uintptr_t *)buf = ptr ? ptr.p : v.isNumber ? (uintptr_t)v.toDouble : 0; return YES; }
         case '{': { field_t f[32]; int n = 0; if (!flatten(type, 0, f, &n, 32, NULL, NULL) || !v.isArray) return NO;
             for (int i = 0; i < n; i++) num_set(f[i].type, (uint8_t *)buf + f[i].offset, [v[i] toDouble]); return YES; }
         default: if (!strchr("cislqCISLQBfd", *type)) return NO;
