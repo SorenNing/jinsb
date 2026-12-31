@@ -22,6 +22,7 @@
 // Every store is one aligned qword (fc_kwrite64). A field of a thread that may run is only ever raised (one atomic
 // store); fields that have to go down belong to threads that sleep meanwhile. All reads stay inside one zone element
 // (kernel MTE: reading past an element panics).
+#include <mach-o/dyld.h>
 #import <Foundation/Foundation.h>
 #include <mach/mach.h>
 #include <pthread.h>
@@ -409,6 +410,7 @@ static int bootstrap_main(void);
 static void *bootstrap_thread(void *p) { *(int *)p = bootstrap_main(); return NULL; }
 // The work runs on a fresh thread: it is the fake owner of the dummy's mutex, and as the newest thread of the task
 // its kernel thread is found without walking past other threads.
+double g_inj_latest;       // SpringBoard is not touched after this time (0: no limit)
 int inject_bootstrap(void) { int r = -1; pthread_t t; if (pthread_create(&t, NULL, bootstrap_thread, &r)) return -1; pthread_join(t, NULL); return r; }
 
 // ---------------- injection offsets, found on the device ----------------
@@ -653,6 +655,10 @@ static int bootstrap_main(void) {
         __asm__(".long 0xdac10020" : "+r"(r0) : "r"(r1));         // pacia x0, x1 on this thread
         kr(g_first + O->i_th_jop - 16, mine, 24); char m[32] = {0}; size_t n = sizeof m - 1; sysctlbyname("hw.machine", m, &n, NULL, 0);
         L(@"[INJ] %s: running slice cpusubtype 0x%x, signed here 0x%llx, by the signer 0x%llx, own key selectors %llx %llx %llx", m, _mh_execute_header.cpusubtype, r0, own, mine[0], mine[1], mine[2]);
+        // Started inside another app (LiveContainer), this app's own header may well say arm64e: the process is what the first image is.
+        const struct mach_header *first = _dyld_get_image_header(0); const char *path = _dyld_get_image_name(0), *base = path ? strrchr(path, '/') : NULL;
+        L(@"[INJ] the process was started from \"%s\", cpusubtype 0x%x%s", base ? base + 1 : "?", first ? first->cpusubtype : 0, (const void *)first == (const void *)&_mh_execute_header ? "" : " - not this app: it runs inside another one");
+        CHECK((const void *)first == (const void *)&_mh_execute_header, "this app runs inside another app (LiveContainer or similar), which cannot work: install the IPA directly");
     }
     CHECK(own != 0x180001000ull, "this app runs as plain arm64, which cannot work. LiveContainer does that: install the IPA directly. If you did, your signing tool changed the binary: use one that keeps arm64e");
     if (kw("signer key selector", J, jop)) return -1;
@@ -692,6 +698,8 @@ static int bootstrap_main(void) {
     if (!X && g_live && usable[0]) { X = ths[0]; X_tro = tros[0]; L(@"[INJ] no thread moved; taking the main thread"); }
     if (!X) for (int i = 1; i < nth && !X; i++) if (usable[i] == 2) { X = ths[i]; X_tro = tros[i]; L(@"[INJ] no thread moved; taking an idle one"); }
     CHECK(X, "no usable SpringBoard thread right now - try again");
+    {       // started by a shortcut: iOS stops the app about 30 s after its start, which must not happen from here on
+      CHECK(!g_inj_latest || CFAbsoluteTimeGetCurrent() < g_inj_latest, "this took too long for a start in the background; nothing was changed. Try again, or open jinsb and tap Inject"); }
     g_X = X; STEP("signer ready; borrowing SpringBoard thread 0x%llx", X);
 
     // target mode: every candidate thread is armed (which of them runs first after the app is opened is not known);
