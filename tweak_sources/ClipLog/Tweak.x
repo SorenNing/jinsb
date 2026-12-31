@@ -14,6 +14,7 @@ uint64_t rl_c(const char *function, int count, ...);       // a C function calle
 
 @interface NSObject (ClipLogSystem)
 - (id)systemUIScenesCoordinator; - (id)inputUISceneController; - (id)systemGestureManager; - (UIWindow *)windowForSystemGestures; - (id)displayIdentity;
+- (long)activeInterfaceOrientation; - (id)windowSceneManager; - (id)activeDisplayWindowScene;
 + (id)sharedInstance; - (void)addGestureRecognizer:(UIGestureRecognizer *)g toDisplayWithIdentity:(id)display;
 - (BOOL)pointInScreenFixedCoordinateSpace:(CGPoint)point isInsideKeyboardContentOnDisplay:(id)display;
 @end
@@ -73,41 +74,76 @@ static void clLook(void) {
 }
 
 // ---- the panel ----
-@interface CLPanel : UIView <UITableViewDataSource, UITableViewDelegate>
+@interface CLPanel : UIView <UITableViewDataSource, UITableViewDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UITableView *table;
 @end
 static UIWindow *clWindow, *clStrip; static CLPanel *clPanel; static BOOL clOpen;
 static NSCache *clThumbs;
 
-static UIWindowScene *clScene(void) {
+static UIWindowScene *clScene(void) {       // SpringBoard's scene on the display in use (the iPhone Duo has two)
+    @try { id m = [(id)[UIApplication sharedApplication] windowSceneManager]; id s = [m activeDisplayWindowScene]; if (s) return s; } @catch (NSException *e) {}
     UIWindowScene *any = nil;
     for (UIView *v in rl_find_views("SBRootFolderView")) { UIWindowScene *s = v.window.windowScene; if (!s) continue; if (!any) any = s; if (s.activationState == UISceneActivationStateForegroundActive) return s; }
     return any;
 }
+static long clOrientation(void) { long o = 1; @try { o = [(id)[UIApplication sharedApplication] activeInterfaceOrientation]; } @catch (NSException *e) {} return o >= 1 && o <= 4 ? o : 1; }
+static CGFloat clAngle(long o) { return o == 2 ? M_PI : o == 3 ? M_PI_2 : o == 4 ? -M_PI_2 : 0; }
+// A window made here does not turn with the interface: its frame is always that of the upright display. A rectangle of
+// the interface (whose size is `screen`) as such a frame:
+static CGRect clFixed(CGRect r, CGSize screen, long o) {
+    CGFloat dx = CGRectGetMidX(r) - screen.width / 2, dy = CGRectGetMidY(r) - screen.height / 2, w = r.size.width, h = r.size.height, W = screen.width, H = screen.height, x = dx, y = dy, t;
+    if (o == 2) { x = -dx; y = -dy; } else if (o == 3) { x = -dy; y = dx; } else if (o == 4) { x = dy; y = -dx; }
+    if (o >= 3) { t = w; w = h; h = t; t = W; W = H; H = t; }
+    return CGRectMake(W / 2 + x - w / 2, H / 2 + y - h / 2, w, h);
+}
+static CGSize clScreen; static long clTurned; static unsigned clTurn;
+static CGRect clPlace(BOOL shown) {
+    CGFloat W = MIN(clScreen.width, 480), H = round(clScreen.height * 0.55);
+    return clFixed(CGRectMake((clScreen.width - W) / 2, clScreen.height - (shown ? H : 0), W, H), clScreen, clTurned);
+}
+static void clLayPanel(void) {              // the panel in its window, turned as the interface is
+    CGFloat W = MIN(clScreen.width, 480), H = round(clScreen.height * 0.55); BOOL side = clTurned >= 3;
+    clPanel.transform = CGAffineTransformIdentity; clPanel.bounds = CGRectMake(0, 0, W, H); clPanel.center = side ? CGPointMake(H / 2, W / 2) : CGPointMake(W / 2, H / 2);
+    clPanel.transform = CGAffineTransformMakeRotation(clAngle(clTurned));
+}
 static void clClose(void) {
-    if (!clOpen) return; clOpen = NO; UIWindow *w = clWindow; CGRect f = w.frame; f.origin.y += f.size.height;
+    if (!clOpen) return; clOpen = NO; UIWindow *w = clWindow; CGRect f = clPlace(NO);
     [UIView animateWithDuration:0.25 animations:^{ w.frame = f; } completion:^(BOOL done) { if (!clOpen) w.hidden = YES; }];
+}
+// While the panel is open: the phone may be turned, or folded and opened.
+static void clWatch(unsigned turn) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!clOpen || turn != clTurn) return;
+        @try {
+            UIWindowScene *s = clScene(); CGSize now = s.screen.bounds.size; long o = clOrientation();
+            if (![s isEqual:clWindow.windowScene]) { clOpen = NO; clWindow.hidden = YES; return; }           // the other display is in use now
+            if (o != clTurned || !CGSizeEqualToSize(now, clScreen)) { clScreen = now; clTurned = o; clWindow.frame = clPlace(YES); clLayPanel(); }
+        } @catch (NSException *e) { NSLog(@"[ClipLog] turn: %@", e); }
+        clWatch(turn);
+    });
 }
 static void clShow(void) {
     if (clOpen) { clClose(); return; }
-    clLook(); UIWindowScene *scene = clScene(); if (!scene) return; CGRect screen = scene.screen.bounds;
-    CGFloat W = MIN(screen.size.width, 480), H = round(screen.size.height * 0.55); CGRect to = CGRectMake((screen.size.width - W) / 2, screen.size.height - H, W, H), from = to; from.origin.y = screen.size.height;
+    clLook(); UIWindowScene *scene = clScene(); if (!scene) return; clScreen = scene.screen.bounds.size; clTurned = clOrientation(); CGRect to = clPlace(YES), from = clPlace(NO);
     if (!clWindow) {
         clWindow = [[UIWindow alloc] initWithWindowScene:scene]; clWindow.windowLevel = 1101; clWindow.tag = CL_TAG; clWindow.backgroundColor = [UIColor clearColor]; clWindow.clipsToBounds = YES; clWindow.layer.cornerRadius = 22;
-        clWindow.frame = from; clPanel = [[CLPanel alloc] initWithFrame:CGRectMake(0, 0, W, H)]; [clWindow addSubview:clPanel];
+        clWindow.frame = from; clPanel = [[CLPanel alloc] initWithFrame:CGRectMake(0, 0, MIN(clScreen.width, 480), round(clScreen.height * 0.55))]; [clWindow addSubview:clPanel];
         rl_when_app_gone(clWindow, @selector(setHidden:), YES);
     }
     if (clWindow.windowScene != scene) clWindow.windowScene = scene;
-    clWindow.frame = from; clPanel.frame = CGRectMake(0, 0, W, H); [clPanel.table reloadData]; clWindow.hidden = NO; clOpen = YES;
+    clWindow.frame = from; clLayPanel(); [clPanel.table reloadData]; clWindow.hidden = NO; clOpen = YES; clWatch(++clTurn);
     UIWindow *w = clWindow; [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.88 initialSpringVelocity:0 options:0 animations:^{ w.frame = to; } completion:nil];
+    NSLog(@"[ClipLog] panel: screen %.0fx%.0f, orientation %ld, window %.0f,%.0f %.0fx%.0f", clScreen.width, clScreen.height, clTurned, to.origin.x, to.origin.y, to.size.width, to.size.height);
 }
 // Command-V from SpringBoard into the field that still has the keyboard.
+static void clKey(int usage, int down) {
+    static uint64_t client; if (!client) client = rl_c("IOHIDEventSystemClientCreate", 1, 0ull); if (!client) return;       // (kept: one that is let go takes its events along)
+    uint64_t e = rl_c("IOHIDEventCreateKeyboardEvent", 6, 0ull, rl_c("mach_absolute_time", 0), 7ull, (uint64_t)usage, (uint64_t)down, 0ull); if (!e) { NSLog(@"[ClipLog] no key event"); return; }
+    rl_c("IOHIDEventSetSenderID", 2, e, 0x8000000817319375ull); rl_c("IOHIDEventSystemClientDispatchEvent", 2, client, e); rl_c("CFRelease", 1, e);
+}
 static void clPaste(void) {
-    uint64_t client = rl_c("IOHIDEventSystemClientCreate", 1, 0ull); if (!client) return;
-    const int keys[4][2] = { { 0xE3, 1 }, { 0x19, 1 }, { 0x19, 0 }, { 0xE3, 0 } };
-    for (int i = 0; i < 4; i++) { uint64_t e = rl_c("IOHIDEventCreateKeyboardEvent", 6, 0ull, rl_c("mach_absolute_time", 0), 7ull, (uint64_t)keys[i][0], (uint64_t)keys[i][1], 0ull); if (!e) break;
-        rl_c("IOHIDEventSetSenderID", 2, e, 0x8000000817319375ull); rl_c("IOHIDEventSystemClientDispatchEvent", 2, client, e); rl_c("CFRelease", 1, e); }
-    rl_c("CFRelease", 1, client);
+    static const int keys[4][2] = { { 0xE3, 1 }, { 0x19, 1 }, { 0x19, 0 }, { 0xE3, 0 } };
+    for (int i = 0; i < 4; i++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, i * 40 * (int64_t)NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ clKey(keys[i][0], keys[i][1]); });
 }
 static NSDictionary *clEntry(NSIndexPath *ip) { NSArray *a = ip.section ? clRecent : clKept; return ip.row < (NSInteger)a.count ? a[ip.row] : nil; }
 static void clPick(NSDictionary *e) {
@@ -116,12 +152,13 @@ static void clPick(NSDictionary *e) {
         id url = [NSURL fileURLWithPath:clPath(e)], provider = [[NSItemProvider alloc] initWithContentsOfURL:url]; id data = nil;
         data = [NSData dataWithContentsOfFile:clPath(e)];
         if ([data length] && [data length] <= 0x40000) [pb setData:data forPasteboardType:e[@"type"]];
+        else if (![e[@"type"] isEqual:@"com.compuserve.gif"]) { UIImage *image = [UIImage imageWithContentsOfFile:clPath(e)]; if (image) pb.image = image; }     // (a provider would add the file's address, and some apps paste that)
         else if (provider) pb.itemProviders = @[provider];
     } else pb.string = e[@"text"];
-    clSeen = pb.changeCount;
+    clSeen = pb.changeCount; NSLog(@"[ClipLog] %@ is on the pasteboard", e[@"file"] ? @"image" : @"text");
 }
 
-static NSMutableArray<UISwipeGestureRecognizer *> *clSwipes;      // one per display: the iPhone Duo has two
+static NSMutableArray<UISwipeGestureRecognizer *> *clSwipes;      // four per display (up, down, left, right): the iPhone Duo has two
 
 @implementation CLPanel
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -138,15 +175,21 @@ static NSMutableArray<UISwipeGestureRecognizer *> *clSwipes;      // one per dis
     return self;
 }
 - (void)cl_close:(id)sender { clClose(); }
-- (void)cl_keyboard:(UISwipeGestureRecognizer *)g {        // an upward swipe anywhere: only one that began on the keyboard counts
+// A long swipe anywhere asks here first: only one that began on the keyboard and goes up, as the interface is turned, is
+// taken. The keyboard then loses that touch (it would write a word otherwise); every other touch is left alone.
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
     @try {
-        NSUInteger i = [clSwipes indexOfObjectIdenticalTo:g]; NSArray *screens = [UIScreen screens]; UIScreen *screen = i < screens.count ? screens[i] : [UIScreen mainScreen];
+        NSUInteger i = [clSwipes indexOfObjectIdenticalTo:(UISwipeGestureRecognizer *)g]; if (i == NSNotFound) return YES;
+        // The window of the system gestures does not turn with the interface: "up" is one of its four sides.
+        static const int up[5] = { 0, 0, 1, 3, 2 }; long o = clOrientation(); if (clOpen || (int)(i % 4) != up[o]) return NO;
+        NSArray *screens = [UIScreen screens]; UIScreen *screen = i / 4 < screens.count ? screens[i / 4] : [UIScreen mainScreen];
         UIView *v = g.view; CGPoint p = [v convertPoint:[g locationInView:v] toCoordinateSpace:screen.fixedCoordinateSpace];
         id keyboard = [[[UIApplication sharedApplication] systemUIScenesCoordinator] inputUISceneController];
         BOOL on = [keyboard pointInScreenFixedCoordinateSpace:p isInsideKeyboardContentOnDisplay:[screen displayIdentity]];
-        NSLog(@"[ClipLog] swipe from %.0f,%.0f: %@", p.x, p.y, on ? @"keyboard" : @"elsewhere"); if (on && !clOpen) clShow();
-    } @catch (NSException *e) { NSLog(@"[ClipLog] keyboard swipe: %@", e); }
+        if (on) NSLog(@"[ClipLog] swipe up on the keyboard from %.0f,%.0f, orientation %ld", p.x, p.y, o); return on;
+    } @catch (NSException *e) { NSLog(@"[ClipLog] keyboard swipe: %@", e); return NO; }
 }
+- (void)cl_keyboard:(UISwipeGestureRecognizer *)g { @try { if (!clOpen) clShow(); } @catch (NSException *e) { NSLog(@"[ClipLog] keyboard swipe: %@", e); } }
 - (void)cl_swiped:(id)sender { @try { clShow(); } @catch (NSException *e) { NSLog(@"[ClipLog] panel: %@", e); } }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s ? clRecent.count : clKept.count; }
@@ -184,15 +227,15 @@ static void clPlaceSwipe(void) {
         if (!clPanel) { NSLog(@"[ClipLog] no panel yet"); return; }
         if (!clSwipes) {
             clSwipes = [NSMutableArray array]; id manager = [objc_getClass("_UISystemGestureManager") sharedInstance];
-            for (UIScreen *screen in [UIScreen screens]) {
-                UISwipeGestureRecognizer *g = [[UISwipeGestureRecognizer alloc] initWithTarget:clPanel action:@selector(cl_keyboard:)]; g.direction = UISwipeGestureRecognizerDirectionUp;
-                g.cancelsTouchesInView = NO; g.delaysTouchesEnded = NO;                                      // the app below keeps its touches
+            for (UIScreen *screen in [UIScreen screens]) for (int k = 0; k < 4; k++) {      // (one with several directions never fires)
+                UISwipeGestureRecognizer *g = [[UISwipeGestureRecognizer alloc] initWithTarget:clPanel action:@selector(cl_keyboard:)]; g.direction = k == 0 ? UISwipeGestureRecognizerDirectionUp : k == 1 ? UISwipeGestureRecognizerDirectionDown : k == 2 ? UISwipeGestureRecognizerDirectionLeft : UISwipeGestureRecognizerDirectionRight;
+                g.delegate = clPanel; g.delaysTouchesEnded = NO;
                 [g setValue:@110.0 forKey:@"minimumPrimaryMovement"]; [g setValue:@90.0 forKey:@"maximumSecondaryMovement"]; [g setValue:@0.8 forKey:@"maximumDuration"];     // long: typing does not do it
                 [manager addGestureRecognizer:g toDisplayWithIdentity:[screen displayIdentity]]; rl_when_app_gone(g, @selector(setEnabled:), NO); [clSwipes addObject:g];
             }
         }
         for (UISwipeGestureRecognizer *g in clSwipes) g.enabled = YES;
-        NSLog(@"[ClipLog] swipe up on the keyboard is on (%lu displays)", (unsigned long)clSwipes.count);
+        NSLog(@"[ClipLog] swipe up on the keyboard is on (%lu displays)", (unsigned long)clSwipes.count / 4);
     } @catch (NSException *e) { NSLog(@"[ClipLog] keyboard swipe: %@", e); }
 }
 static void clPlaceStrip(void) {
@@ -206,7 +249,7 @@ static void clPlaceStrip(void) {
             UISwipeGestureRecognizer *up = [[UISwipeGestureRecognizer alloc] initWithTarget:clPanel action:@selector(cl_swiped:)]; up.direction = UISwipeGestureRecognizerDirectionUp; [clStrip addGestureRecognizer:up];
             rl_when_app_gone(clStrip, @selector(setHidden:), YES);
         }
-        clStrip.frame = CGRectMake(side ? 0 : s.size.width - w, round(s.size.height * 0.55), w, round(s.size.height * 0.35)); clStrip.hidden = NO;
+        clStrip.frame = clFixed(CGRectMake(side ? 0 : s.size.width - w, round(s.size.height * 0.55), w, round(s.size.height * 0.35)), s.size, clOrientation()); clStrip.hidden = NO;
     } @catch (NSException *e) { NSLog(@"[ClipLog] strip: %@", e); }
 }
 

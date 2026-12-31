@@ -146,7 +146,7 @@ void rl_cmd_loop(void) {
                     else if ([t[0] isEqualToString:@"scenes"]) cmd_scenes();
                     else if ([t[0] isEqualToString:@"clean"]) { extern NSString *clean_old_models(void); rl_log(@"[CMD]   %@", clean_old_models() ?: @"started"); }
                     else if ([t[0] isEqualToString:@"swipe"] && t.count > 4) {
-                        double x = t[1].doubleValue, y = t[2].doubleValue, u = t[3].doubleValue, v = t[4].doubleValue; int n = 14; finger(x, y, 0);
+                        double x = t[1].doubleValue, y = t[2].doubleValue, u = t[3].doubleValue, v = t[4].doubleValue; int n = t.count > 5 ? t[5].intValue : 14; finger(x, y, 0);
                         for (int i = 1; i <= n; i++) { usleep(16000); finger(x + (u - x) * i / n, y + (v - y) * i / n, 1); } finger(u, v, 2); }
                     else if ([t[0] isEqualToString:@"tap"] && t.count > 2) { finger(t[1].doubleValue, t[2].doubleValue, 0); usleep(70000); finger(t[1].doubleValue, t[2].doubleValue, 2); }
                     else if ([t[0] isEqualToString:@"panel"] && t.count > 1) g_panel = strtoull(t[1].UTF8String, NULL, 0);
