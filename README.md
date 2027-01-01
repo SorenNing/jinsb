@@ -1,6 +1,6 @@
 # jinsb
 
-iOS 27.0 - 27.2.1.
+iOS 27.0 - 27.2.1, and the betas from 27.0 beta 3 to 27.2.
 
 **Does not work in LiveContainer** (it converts the app to arm64). Install the IPA directly, with a signing tool that keeps arm64e.
 
@@ -12,6 +12,12 @@ iOS 27.0 - 27.2.1.
 
 ![NetHUD on the iPad](docs/nethud_ipad_zoom.png)
 
+## Clippa in jinsb
+
+Tap the viewfinder on the Tweaks tab or double-tap with two fingers inside jinsb. Drag across the region you want to keep and lift your finger to pin it. Drag to move, pinch to resize, or double-tap the pin to close it. A new selection replaces the pin. Cancel to keep the previous one.
+
+The pin stays visible across jinsb tabs. It hides when you leave jinsb and returns when you come back. The image stays in memory.
+
 ## Tweaks included
 
 | tweak | what it does |
@@ -19,10 +25,15 @@ iOS 27.0 - 27.2.1.
 | NetHUD | upload and download speed in the status bar |
 | 2nd | date under the status bar clock |
 | MilkyWay | apps in floating windows, opened by a long press in the app switcher |
+| PullOverX | long press the edge handle to open recent or favorite apps in a floating window |
+| AppData | swipe up on an app icon to view app details and open its folders in Filza or Fila |
 | Atria | home screen layout; off by default |
 | Dock5 | five icons in the dock; iPhone Duo only |
 | DuoMirror | for the left hand: dock on the left edge, and Reachability; iPhone Duo only |
 | Cylinder | page effects on the home screen |
+| RealActionButton | one press and two presses of the Action button do what you choose; holding it stays as set in iOS |
+| ClipLog | history of copied text and images, opened with a swipe up on the keyboard |
+| Themes | icon themes in the SnowBoard / Anemone format, from the Files app: jinsb/Themes |
 
 ## Tweaks in the built-in source
 
@@ -31,6 +42,17 @@ iOS 27.0 - 27.2.1.
 | ClearDock | removes the glass behind the floating dock (iPhone Duo, iPad) |
 | LabelFade | fades or hides the names under the icons |
 | NoPageDots | hides the page dots |
+
+## Tweaks for apps
+
+In the Apps tab: choose the app and tap Inject. It lasts until the app is closed.
+
+| tweak | what it does |
+|---|---|
+| Facebook Plus Lite | no ads in posts and Reels, stories seen anonymously, tabs hidden |
+| YouTube Lite | no ads, playback in the background |
+| X Lite | no promoted posts |
+| TikTok Lite | no ads in For You |
 
 A source of your own: `source_template/`.
 

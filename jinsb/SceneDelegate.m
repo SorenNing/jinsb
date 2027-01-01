@@ -1,9 +1,12 @@
 //  SceneDelegate.m
 
 #import "SceneDelegate.h"
+#import "Clippa/CLPInstantOverlay.h"
 #import "ViewController.h"
 #import "Prefs.h"
 #import "Sources.h"
+#import "AppInject.h"
+#import "BaimoViewController.h"
 
 @interface SceneDelegate ()
 
@@ -17,17 +20,23 @@
     // If using a storyboard, the `window` property will automatically be initialized and attached to the scene.
     // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
     // two tabs: the log with the actions, and the tweaks with their settings (PrefsUI.m)
-    static dispatch_once_t once; dispatch_once(&once, ^{ prefs_keep_copy(); });
-    UINavigationController *log = [[UINavigationController alloc] initWithRootViewController:[MainViewController new]];
+    prefs_keep_copy();
+    UINavigationController *log = [[UINavigationController alloc] initWithRootViewController:[MainViewController shared]];
     log.tabBarItem = [[UITabBarItem alloc] initWithTitle:T(@"Log") image:[UIImage systemImageNamed:@"text.alignleft"] tag:0];
     UINavigationController *tweaks = [[UINavigationController alloc] initWithRootViewController:[TweaksViewController new]];
     tweaks.tabBarItem = [[UITabBarItem alloc] initWithTitle:T(@"Tweaks") image:[UIImage systemImageNamed:@"slider.horizontal.3"] tag:1];
     UINavigationController *sources = [[UINavigationController alloc] initWithRootViewController:[SourcesViewController new]];
     sources.tabBarItem = [[UITabBarItem alloc] initWithTitle:T(@"Sources") image:[UIImage systemImageNamed:@"shippingbox"] tag:2];
-    UITabBarController *tabs = [UITabBarController new]; tabs.viewControllers = @[log, tweaks, sources];
+    UINavigationController *apps = [[UINavigationController alloc] initWithRootViewController:[AppsViewController new]];
+    apps.tabBarItem = [[UITabBarItem alloc] initWithTitle:T(@"Apps") image:[UIImage systemImageNamed:@"app.badge.checkmark"] tag:3];
+    UINavigationController *baimo = [[UINavigationController alloc] initWithRootViewController:[BaimoViewController new]];
+    baimo.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"白巨魔" image:[UIImage systemImageNamed:@"signature"] tag:4];
+    UITabBarController *tabs = [UITabBarController new]; tabs.viewControllers = @[log, tweaks, apps, sources, baimo];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"tab=apps"]) tabs.selectedIndex = 2;
     if ([NSProcessInfo.processInfo.arguments containsObject:@"tab=tweaks"]) tabs.selectedIndex = 1;
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"tab=sources"]) tabs.selectedIndex = 2;
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"tab=sources"]) tabs.selectedIndex = 3;
     self.window.rootViewController = tabs;
+    [CLPInstantOverlay installInWindow:self.window entry:tweaks.viewControllers.firstObject.navigationItem];
     [log.viewControllers.firstObject loadViewIfNeeded];      // the log's controller reads the launch arguments, whichever tab is in front
 }
 

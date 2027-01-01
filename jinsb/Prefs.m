@@ -7,6 +7,14 @@
 #import "Prefs.h"
 #import "Bridge.h"
 #import "Sources.h"
+// The folders in Documents/Themes, read when the settings are first asked for. The folder is made here, so that it shows
+// up in the Files app.
+static NSArray<NSString *> *theme_options(void) {
+    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"Themes"]; NSFileManager *fm = NSFileManager.defaultManager;
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil]; NSMutableArray *a = [NSMutableArray arrayWithObject:@"None"];
+    for (NSString *n in [[fm contentsOfDirectoryAtPath:dir error:nil] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)]) { BOOL d = NO; if ([fm fileExistsAtPath:[[dir stringByAppendingPathComponent:n] stringByAppendingPathComponent:@"IconBundles"] isDirectory:&d] && d) [a addObject:n]; }
+    return a;
+}
 NSArray<NSString *> *jinsb_cylinder_options(void);     // Cylinder/CylinderDriver.m
 
 static NSDictionary *row(NSString *key, NSString *title, PrefKind kind, id def, NSDictionary *more) {
@@ -20,7 +28,20 @@ static NSDictionary *row(NSString *key, NSString *title, PrefKind kind, id def, 
 #define CH(k, t, d, ...)            row(k, t, PrefChoice, d, @{ @"options": @[__VA_ARGS__] })
 #define NOTE(t)                     row(@"", t, PrefNote, @"", nil)
 
+static NSDictionary *group(NSString *title, NSDictionary *first) {
+    NSMutableDictionary *item = [first mutableCopy];
+    item[@"group"] = title;
+    return item;
+}
+
+static NSDictionary *appList(NSString *key, NSString *title, BOOL ordered) {
+    return row(key, title, PrefText, @"", @{@"appPicker": @YES, @"ordered": @(ordered)});
+}
+
+
+
 static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
+    extern NSString *ADLocalizedString(NSString *key);
     static NSDictionary *schema; static dispatch_once_t once;
     dispatch_once(&once, ^{ schema = @{
         @"2nd": @[
@@ -30,6 +51,13 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
             SL(@"dateSize", @"日期字号", 8, 5, 16, 0.5),
             CH(@"timeWeight", @"时间字重", @"半粗", @"常规", @"中等", @"半粗", @"粗体"),
             NOTE(@"格式使用 Unicode 日期模式：HH:mm、h:mm a、E dd/MM/yyyy、EEEE d MMM 等"),
+        ],
+        @"AppData": @[
+            SW(@"SwipeUpEnabled", ADLocalizedString(@"Swipe Up on Icon"), YES),
+            SW(@"ForceTouchMenuEnabled", ADLocalizedString(@"Long Press on Icon"), NO),
+            CH(@"kAppearance", ADLocalizedString(@"Appearance"), @"Dark", @"Dark", @"Light", @"Automatic"),
+            CH(@"PreferredFileManager", ADLocalizedString(@"File manager"), @"Filza", @"Filza", @"Fila"),
+            NOTE(ADLocalizedString(@"Keep at least one way to open AppData enabled. The file manager preference applies when both Filza and Fila are installed.")),
         ],
         @"NetHUD": @[
             CH(@"form", @"布局", @"自动", @"自动", @"铃铛旁", @"顶部一行"),
@@ -47,22 +75,36 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
             SL(@"reachTimeout", @"自动返回（秒）", 8, 3, 30, 1),
             NOTE(@"Dock 会移动；时钟、状态图标和灵动岛保持原位。\n便捷访问用于外屏，移动方式与 iOS 27.3 相同（横向 152 pt，缩放至 84%）。双击屏幕左边缘或右边缘，屏幕会移向那一侧；点黑色区域，或再双击边缘，即可返回。边缘会拦截从该处开始的触摸，建议保持较窄。"),
         ],
+        @"Atria": @[
+            SW(@"hideLabels", @"Hide icon names on the home screen", YES),
+            SW(@"hideLabelsFolders", @"Hide icon names in folders", YES),
+            SW(@"hideLabelsAppLibrary", @"Hide icon names in the App Library", YES),
+            SW(@"showWelcome", @"Welcome text on the first page", YES),
+            SW(@"showWeatherIcon", @"Weather icon next to the welcome text", YES),
+            NOTE(@"These take effect at the next injection. Everything else is set in Atria's own editor on the home screen."),
+        ],
+        @"RealActionButton": @[
+            CH(@"single", @"One press", @"Flashlight", @"Nothing", @"As when held", @"Flashlight", @"Camera", @"Silent mode", @"Screenshot", @"Lock", @"ClipLog", @"App", @"Shortcut"),
+            TX(@"singleTarget", @"App or shortcut", @""),
+            CH(@"double", @"Two presses", @"Camera", @"Nothing", @"As when held", @"Flashlight", @"Camera", @"Silent mode", @"Screenshot", @"Lock", @"ClipLog", @"App", @"Shortcut"),
+            TX(@"doubleTarget", @"App or shortcut", @""),
+            SL(@"timeout", @"Time for the second press (s)", 0.3, 0.2, 1, 0.05),
+            NOTE(@"Holding the button does what is set in iOS. For \"App\" enter the bundle identifier (com.google.ios.youtube), for \"Shortcut\" its name."),
+        ],
+        @"ClipLog": @[
+            SW(@"images", @"Keep images", YES),
+            SW(@"paste", @"Paste at once", YES),
+            CH(@"open", @"Opens with a swipe up", @"On the keyboard", @"On the keyboard", @"At the right edge", @"At the left edge", @"Off"),
+            SL(@"items", @"Entries kept", 100, 20, 300, 10),
+            NOTE(@"A long swipe up that starts on the keyboard opens the list over any app, or give the Action button \"ClipLog\". Tap an entry to copy it again; swipe it for favourites and delete. Everything copied is kept, passwords too, unless the app marks them. The list stays on this device, in jinsb's folder."),
+        ],
+        @"Themes": @[
+            row(@"theme", @"Theme", PrefChoice, @"None", @{ @"options": theme_options() }),
+            NOTE(@"Icon themes made for SnowBoard or Anemone. In the Files app put the theme's folder (the one with \"IconBundles\" in it) into On My iPhone > jinsb > Themes, then open this app again. Icons on the home screen, in the dock and in the App Library change; folder previews do not."),
+        ],
         @"Cylinder": @[
             row(@"effect", @"效果", PrefChoice, @"Cube", @{ @"options": jinsb_cylinder_options() }),
             NOTE(@"在主屏幕页面之间滑动。效果会按你的图标布局录制，布局变化时会重新录制；注销前一直有效。效果来自 Cylinder 与 Cylinder Reborn 的作者。"),
-        ],
-        @"PullOverX": @[
-            SW(@"leftHanded", @"把手在左侧", NO),
-            CH(@"style", @"快捷切换列表", @"Favorites", @"Favorites", @"Recent Apps"),
-            TX(@"favoritesText", @"收藏应用（bundle id，逗号分隔）", @"com.tencent.xin,com.tencent.mqq,com.netease.cloudmusic"),
-            SL(@"recentAppsCount", @"最近应用数量", 12, 3, 24, 1),
-            SL(@"handleSize", @"把手大小", 34, 24, 48, 1),
-            SW(@"hideOnScreenshot", @"截图时隐藏把手", YES),
-            SW(@"hideLabels", @"隐藏应用名称", NO),
-            SW(@"hapticFeedback", @"触感反馈", YES),
-            SW(@"soundFeedback", @"声音反馈", YES),
-            SW(@"keyboardAvoiding", @"键盘避让", YES),
-            NOTE(@"悬浮分屏（PullOver X）默认关闭，打开开关后下次注入生效。收藏默认：微信、QQ、网易云音乐。不要与多窗口同时开启。浮窗内相机不受支持。"),
         ],
         @"FPSNative": @[
             NOTE(@"帧率显示（原生版）：顶部网速左边显示真实刷新帧率。默认关闭，打开开关后重新注入生效。"),
@@ -101,13 +143,20 @@ static void notify(NSString *tweak) {
         @synchronized (gPending) { [gPending removeObject:tweak]; }
         if (!g_rl_ready) return;                    // nothing runs in SpringBoard yet: the tweak reads the value when it starts
         NSArray *handlers; @synchronized (gHandlers) { handlers = [gHandlers[tweak] copy]; }
-        for (void (^h)(void) in handlers) { @try { h(); } @catch (id e) { rl_log(@"[PREFS] exception in %@'s handler: %@", tweak, e); } }
+        for (void (^h)(void) in handlers) { @try { h(); } @catch (__unused id e) { rl_log(@"[PREFS] exception in %@'s handler", tweak); } }
     });
 }
+void prefs_store(NSString *tweak, NSString *key, id value) {
+    if (!tweak || !key) return;
+    NSString *name = store_key(tweak, key);
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (value) [defaults setObject:value forKey:name];
+    else [defaults removeObjectForKey:name];
+}
+
 void prefs_set(NSString *tweak, NSString *key, id value) {
     if (!tweak || !key) return;
-    if (value) [NSUserDefaults.standardUserDefaults setObject:value forKey:store_key(tweak, key)];
-    else [NSUserDefaults.standardUserDefaults removeObjectForKey:store_key(tweak, key)];
+    prefs_store(tweak, key, value);
     notify(tweak);
 }
 void prefs_reset(NSString *tweak) {
@@ -139,12 +188,9 @@ static NSDictionary *stored(void) {
     for (NSString *k in all) if (ours(k)) m[k] = all[k]; return m;
 }
 void prefs_keep_copy(void) {
-    NSDictionary *copy = [NSDictionary dictionaryWithContentsOfFile:copy_path()], *now = stored(); int restored = 0;
-    for (NSString *k in copy) if (ours(k) && !now[k]) { [NSUserDefaults.standardUserDefaults setObject:copy[k] forKey:k]; restored++; }
-    rl_log(@"[PREFS] %lu settings stored%@", (unsigned long)now.count, restored ? [NSString stringWithFormat:@", %d more were missing and came back from the copy", restored] : @"");
-    NSMutableArray *list = [NSMutableArray array]; NSDictionary *have = stored();      // (for reports of lost settings; not the addresses of the sources)
-    for (NSString *k in [have.allKeys sortedArrayUsingSelector:@selector(compare:)]) if (![k isEqualToString:@"sources"]) [list addObject:[NSString stringWithFormat:@"%@=%@", k, have[k]]];
-    rl_log(@"[PREFS] %@", [list componentsJoinedByString:@", "]);
+    static BOOL done; if (done) return; done = YES;      // (main thread: the window or a shortcut, whichever is first)
+    NSDictionary *copy = [NSDictionary dictionaryWithContentsOfFile:copy_path()], *now = stored();
+    for (NSString *k in copy) if (ours(k) && !now[k]) [NSUserDefaults.standardUserDefaults setObject:copy[k] forKey:k];
     __block NSDictionary *last = stored(); static dispatch_queue_t q; q = dispatch_queue_create("rl.settings", DISPATCH_QUEUE_SERIAL);
     [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
         dispatch_async(q, ^{ NSDictionary *d = stored(); if ([d isEqual:last]) return; last = d; [d writeToFile:copy_path() atomically:YES]; }); }];

@@ -9,6 +9,7 @@ typedef NS_ENUM(NSInteger, PrefKind) { PrefSwitch, PrefSlider, PrefText, PrefCho
 NSArray<NSDictionary *> *prefs_schema(NSString *tweak);
 id   prefs_get(NSString *tweak, NSString *key);
 void prefs_set(NSString *tweak, NSString *key, id value);    // nil = back to the default
+void prefs_store(NSString *tweak, NSString *key, id value);    // 仅保存界面状态，不触发设置回调
 void prefs_reset(NSString *tweak);
 void prefs_keep_copy(void);                                 // once, before anything reads a setting
 
