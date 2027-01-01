@@ -59,7 +59,7 @@
 @end
 
 @interface SBIconView : UIView
-@property (nonatomic, strong) UISwipeGestureRecognizer *adSwipeGestureRecognizer;
+@property (nonatomic, strong) UIPanGestureRecognizer *adSwipeGestureRecognizer;
 @property (nonatomic, retain) SBIcon *icon;
 @property (nonatomic, retain) SBFolderIcon * folderIcon;
 - (void)dismissContextMenuWithCompletion:(void (^)(void))completion;
