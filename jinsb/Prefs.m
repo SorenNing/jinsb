@@ -145,6 +145,9 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
             NOTE(@"Touch and hold the handle, then slide to select an app."),
 
             group(@"Appearance", SW(@"hideOnScreenshot", @"Hide handle when taking a screenshot", YES)),
+            SL(@"windowSizePercentage", @"Floating window size", 100, 50, 100, 1),
+            SL(@"cornerRadiusPercentage", @"Floating window corner radius", 100, 0, 200, 1),
+            NOTE(@"100% keeps the original floating window size and corner radius."),
             SL(@"handleSize", @"Handle size", 34, 34, 50, 1),
             SL(@"nubHiddenPercentage", @"Hidden portion", 67, 0, 80, 1),
 

@@ -52,6 +52,10 @@ static NSString *PrefUIString(NSString *key) {
             @"Touch and hold the handle, then slide to select an app.": @[@"长按把手显示菜单，滑动选择应用。", @"長按把手顯示選單，滑動選取 App。"],
             @"Appearance": @[@"外观", @"外觀"],
             @"Hide handle when taking a screenshot": @[@"截图时隐藏把手", @"截圖時隱藏把手"],
+            @"Floating window size": @[@"分屏大小", @"分屏大小"],
+            @"Floating window corner radius": @[@"分屏圆角", @"分屏圓角"],
+            @"100% keeps the original floating window size and corner radius.":
+                @[@"100% 为原版分屏大小和圆角。", @"100% 為原版分屏大小和圓角。"],
             @"Handle size": @[@"把手大小", @"把手大小"],
             @"Hidden portion": @[@"隐藏比例", @"隱藏比例"],
             @"Behavior": @[@"行为", @"行為"],
@@ -979,7 +983,9 @@ static NSString *number_text(double v, double step, BOOL percent) {
         cell.accessoryView = sw;
     } else if (kind == PrefSlider) {
         double lo = [r[@"min"] doubleValue], hi = [r[@"max"] doubleValue], step = [r[@"step"] doubleValue] ?: 1;
-        BOOL percent = _pullOver && [key isEqualToString:@"nubHiddenPercentage"];
+        BOOL percent = _pullOver && ([key isEqualToString:@"nubHiddenPercentage"] ||
+            [key isEqualToString:@"windowSizePercentage"] ||
+            [key isEqualToString:@"cornerRadiusPercentage"]);
         if (!_pullOver) cell.textLabel.text = nil;
         UILabel *title = [UILabel new], *shown = [UILabel new]; UISlider *slider = [UISlider new];
         title.text = titleText; title.numberOfLines = 0;

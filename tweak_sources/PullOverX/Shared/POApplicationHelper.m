@@ -46,6 +46,8 @@ static NSDictionary<NSString *, id> *POPreferenceSnapshot(void) {
         @"leftHanded": @(rl_pref_bool("PullOverX", "leftHanded")),
         @"hideOnScreenshot": @(rl_pref_bool("PullOverX", "hideOnScreenshot")),
         @"handleSize": @(rl_pref_double("PullOverX", "handleSize")),
+        @"windowSizePercentage": @(rl_pref_double("PullOverX", "windowSizePercentage")),
+        @"cornerRadiusPercentage": @(rl_pref_double("PullOverX", "cornerRadiusPercentage")),
         @"nubHiddenPercentage": @(rl_pref_double("PullOverX", "nubHiddenPercentage")),
         @"landscapeBehavior": rl_pref_string("PullOverX", "landscapeBehavior") ?: @"Rotate",
         @"landscapeWindowRatio": rl_pref_string("PullOverX", "landscapeWindowRatio") ?: @"Original",

@@ -2273,7 +2273,12 @@ typedef NS_ENUM(NSUInteger, POHandlePanIntent) {
         keyboardZoomSuppressedForCurrentSession = YES;
     }
     CGSize cardCanvas = POVisibleCanvas(windowGeometry, windowGeometry.cardOrientation);
-    scale = POCardScaleToFit(cardCanvas, availableCardWidth, availableCardHeight);
+    NSDictionary *settings = [POApplicationHelper settings];
+    CGFloat windowSizePercentage = [settings[@"windowSizePercentage"] doubleValue];
+    if (!isfinite(windowSizePercentage) || windowSizePercentage <= 0) windowSizePercentage = 100;
+    windowSizePercentage = MIN(100, MAX(50, windowSizePercentage));
+    scale = POCardScaleToFit(cardCanvas, availableCardWidth, availableCardHeight) *
+        (windowSizePercentage / 100.0);
 
     CGFloat screenScale = UIScreen.mainScreen.scale;
     layoutScreenScale = screenScale;
@@ -2287,13 +2292,20 @@ typedef NS_ENUM(NSUInteger, POHandlePanIntent) {
         CGSize reference = POWindowGeometryMake(bounds.size, windowGeometry.nativePortraitSize,
                                                 windowGeometry.cardOrientation, @"9:16").portraitViewport;
         if (nativeRatio || CGSizeEqualToSize(windowGeometry.portraitViewport, reference)) {
-            radius = PO_NARROW_VIEWPORT_CORNER_RADIUS * POCardScaleToFit(reference, availableCardWidth, availableCardHeight);
+            radius = PO_NARROW_VIEWPORT_CORNER_RADIUS *
+                POCardScaleToFit(reference, availableCardWidth, availableCardHeight) *
+                (windowSizePercentage / 100.0);
         } else {
             radius = MIN(radius, PO_WIDE_VIEWPORT_MAX_CORNER_RADIUS * scale);
         }
     } else if (bounds.size.width < bounds.size.height && UIInterfaceOrientationIsPortrait(windowGeometry.cardOrientation)) {
         radius *= PO_PORTRAIT_CORNER_RADIUS_SCALE;
     }
+    CGFloat cornerRadiusPercentage = [settings[@"cornerRadiusPercentage"] doubleValue];
+    if (!isfinite(cornerRadiusPercentage) || cornerRadiusPercentage < 0) cornerRadiusPercentage = 100;
+    cornerRadiusPercentage = MIN(200, MAX(0, cornerRadiusPercentage));
+    radius *= cornerRadiusPercentage / 100.0;
+    keyboardRadius *= cornerRadiusPercentage / 100.0;
     CGFloat radiusLimit = MIN(contentLayoutWidth, contentLayoutHeight) * 0.5;
     contentCornerRadius = MAX(0.0, MIN(radius, radiusLimit));
     keyboardZoomCornerRadius = MIN(radiusLimit, MAX(contentCornerRadius, keyboardRadius));
