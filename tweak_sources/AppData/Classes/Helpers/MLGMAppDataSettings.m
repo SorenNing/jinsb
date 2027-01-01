@@ -79,10 +79,10 @@ NSString *ADLocalizedString(NSString *key) {
         BOOL newSwipe = rl_pref_bool("AppData", "SwipeUpEnabled");
         ADMenuEnabled = rl_pref_bool("AppData", "ForceTouchMenuEnabled");
         ADAppearanceStyle newStyle = self.appearanceStyle;
-        if (ADSwipeEnabled != newSwipe) {
-            ADSwipeEnabled = newSwipe;
-            swipeUpdate();
-        }
+        ADSwipeEnabled = newSwipe;
+        // 任意偏好变化都通知：真后台名单/指示器/条件 hook 都靠它即时生效，
+        // 否则开了真后台图标上不出现🔒、要等重新注入。
+        swipeUpdate();
         if (style != newStyle) {
             style = newStyle;
             update();

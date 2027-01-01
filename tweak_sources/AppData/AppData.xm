@@ -60,11 +60,60 @@ static void ADSyncSwipe(SBIconView *view) {
     if (!swipe.view) [view addGestureRecognizer:swipe];
 }
 
+// 真后台🔒/运行指示器同步。只在 setIcon/didMoveToWindow/偏好变化时调用，
+// 绝不挂 layoutSubviews：插件代码在 jinsb 进程，hook 每次调用都是跨进程往返，
+// 桌面滑动时每图标每帧 layout 会把 SpringBoard 主线程堵死（上一轮只砍了
+// hook 内部工作、没砍 hook 本身，所以仍卡）。
+static void ADSyncIndicator(SBIconView *view) {
+    static const void *lockKey = &lockKey;
+    UILabel *lock = objc_getAssociatedObject(view, lockKey);
+    NSString *bid = nil;
+    BOOL showLock = NO, showDot = NO;
+    if ([ADFeatureStore hasIndicatorWork]) {
+        bid = [view.icon respondsToSelector:@selector(applicationBundleID)] ? view.icon.applicationBundleID : nil;
+        BOOL immortal = bid.length && [ADFeatureStore boolForKey:ADImmortalEnabled defaultValue:YES] &&
+            ([ADFeatureStore contains:bid inKey:ADImmortalLockedApps] ||
+             [ADFeatureStore contains:bid inKey:ADImmortalForegroundApps]);
+        showLock = immortal && [ADFeatureStore boolForKey:ADImmortalLockIndicatorEnabled defaultValue:YES];
+        if (!showLock && immortal && [ADFeatureStore boolForKey:ADImmortalIndicatorEnabled defaultValue:YES])
+            showDot = YES;
+        if (!showLock && !showDot && bid.length &&
+            [ADFeatureStore boolForKey:RunningIndicatorEnabled defaultValue:NO]) {
+            id app = [[NSClassFromString(@"SBApplicationController") sharedInstance]
+                      applicationWithBundleIdentifier:bid];
+            showDot = app && [[app processState] isRunning];
+        }
+    }
+    if (!showLock && !showDot) {
+        if (lock) { [lock removeFromSuperview]; objc_setAssociatedObject(view, lockKey, nil, OBJC_ASSOCIATION_ASSIGN); }
+        return;
+    }
+    if (!lock) {
+        lock = [[UILabel alloc] initWithFrame:CGRectMake(-4, -4, 20, 20)];
+        lock.font = [UIFont systemFontOfSize:14];
+        lock.textAlignment = NSTextAlignmentCenter;
+        lock.userInteractionEnabled = NO;
+        // 贴左上角，尺寸变化靠 autoresizing，不需要 layout 回调。
+        lock.autoresizingMask = UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
+        [view addSubview:lock];
+        objc_setAssociatedObject(view, lockKey, lock, OBJC_ASSOCIATION_ASSIGN);
+        rl_when_app_gone(lock, @selector(removeFromSuperview), 0);
+    }
+    lock.text = showLock ? @"🔒" : @"●";
+    lock.textColor = UIColor.systemGreenColor;
+    [view bringSubviewToFront:lock];
+}
+
+static void ADSyncIconView(SBIconView *view) {
+    ADSyncSwipe(view);
+    ADSyncIndicator(view);
+}
+
 static void ADSyncListSwipes(UIView *list, Class iconClass, NSHashTable *seen) {
     for (UIView *child in list.subviews) {
         if ([seen containsObject:child]) continue;
         [seen addObject:child];
-        if ([child isKindOfClass:iconClass]) ADSyncSwipe((SBIconView *)child);
+        if ([child isKindOfClass:iconClass]) ADSyncIconView((SBIconView *)child);
         else ADSyncListSwipes(child, iconClass, seen);
     }
 }
@@ -72,7 +121,7 @@ static void ADSyncListSwipes(UIView *list, Class iconClass, NSHashTable *seen) {
 // 单次查找最多返回 64 个视图，满额时按桌面分页补全。
 static void ADRefreshVisibleSwipesNow(void) {
     NSArray *views = rl_find_views("SBIconView");
-    for (SBIconView *view in views) ADSyncSwipe(view);
+    for (SBIconView *view in views) ADSyncIconView(view);
     if (views.count < 64) return;
     NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
     for (SBIconView *view in views) [seen addObject:view];
@@ -97,23 +146,20 @@ static void ADRefreshVisibleSwipes(void) {
 
 - (void)didMoveToWindow {
     %orig;
-    if (self.window) ADSyncSwipe(self);
+    if (self.window) ADSyncIconView(self);
 }
 
 - (void)setIcon:(SBIcon *)icon {
     %orig;
-    if (self.window) ADSyncSwipe(self);
+    if (self.window) ADSyncIconView(self);
 }
 
 - (void)setIcon:(SBIcon *)icon animated:(BOOL)animated {
     %orig;
-    if (self.window) ADSyncSwipe(self);
+    if (self.window) ADSyncIconView(self);
 }
-
-- (void)layoutSubviews {
-    %orig;
-    if (self.window) ADSyncSwipe(self);
-}
+// 注意：不要 hook layoutSubviews。桌面滑动时每图标每帧调用，
+// 跨进程 hook 往返本身就足以造成整页滑动卡顿。
 
 %new
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
@@ -314,6 +360,19 @@ static BOOL ADOffloadInsteadOfUninstall(NSString *bid) {
     return YES;
 }
 
+static NSString *ADBundleIDOfContainer(id container) {
+    NSString *bid = nil;
+    @try {
+        id layout = [container respondsToSelector:@selector(appLayout)] ? [container performSelector:@selector(appLayout)] : nil;
+        id roles = [layout respondsToSelector:@selector(rolesToLayoutItemsMap)] ? [layout performSelector:@selector(rolesToLayoutItemsMap)] : nil;
+        for (id item in [roles allValues]) {
+            if ([item respondsToSelector:@selector(bundleIdentifier)]) { bid = [item bundleIdentifier]; break; }
+        }
+    } @catch (id e) {}
+    return bid;
+}
+
+
 %group FEATURE_HOOKS
 
 %hook SBIconView
@@ -323,111 +382,10 @@ static BOOL ADOffloadInsteadOfUninstall(NSString *bid) {
     if (ADShouldBlockTap(bid, ^{ [weakSelf _handleTap]; })) return;
     %orig;
 }
-- (void)layoutSubviews {
-    %orig;
-    // 桌面滑动时 layout 高频触发：指示器没开启直接返回，零查偏好零扫子视图。
-    static const void *dotKey = &dotKey;
-    UIView *dot = objc_getAssociatedObject(self, dotKey);
-    if (![ADFeatureStore hasIndicatorWork]) {
-        if (dot) { [dot removeFromSuperview]; objc_setAssociatedObject(self, dotKey, nil, OBJC_ASSOCIATION_ASSIGN); }
-        return;
-    }
-    // 运行指示器 + 真后台指示器：图标右下角小圆点
-    NSString *bid = ADBundleIDOfIcon(self.icon);
-    BOOL immortal = bid.length && [ADFeatureStore boolForKey:ADImmortalEnabled defaultValue:YES] &&
-        (ADInSet(bid, ADImmortalLockedApps) || ADInSet(bid, ADImmortalForegroundApps));
-    BOOL showImmortal = immortal && [ADFeatureStore boolForKey:ADImmortalIndicatorEnabled defaultValue:YES];
-    BOOL showLock = immortal && [ADFeatureStore boolForKey:ADImmortalLockIndicatorEnabled defaultValue:YES];
-    BOOL running = NO;
-    if (bid.length && [ADFeatureStore boolForKey:RunningIndicatorEnabled defaultValue:NO]) {
-        id app = [[NSClassFromString(@"SBApplicationController") sharedInstance] applicationWithBundleIdentifier:bid];
-        running = app && [[app processState] isRunning];
-    }
-    if (!showImmortal && !running) {
-        if (dot) { [dot removeFromSuperview]; objc_setAssociatedObject(self, dotKey, nil, OBJC_ASSOCIATION_ASSIGN); }
-        return;
-    }
-    if (!dot) {
-        dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 8)];
-        dot.layer.cornerRadius = 4;
-        dot.userInteractionEnabled = NO;
-        [self addSubview:dot];
-        objc_setAssociatedObject(self, dotKey, dot, OBJC_ASSOCIATION_ASSIGN);
-        rl_when_app_gone(dot, @selector(removeFromSuperview), 0);
-    }
-    dot.backgroundColor = showLock ? UIColor.systemOrangeColor : UIColor.systemGreenColor;
-    dot.frame = CGRectMake(self.bounds.size.width - 14, self.bounds.size.height - 22, 8, 8);
-}
 %end
 
-%hook SBHIconManager
-- (void)uninstallIcon:(id)icon {
-    if (ADInSet(ADBundleIDOfIcon(icon), ADBlockedUninstallApps)) { ADToastIfEnabled(@"此应用已被禁止卸载"); return; }
-    if (ADOffloadInsteadOfUninstall(ADBundleIDOfIcon(icon))) return;
-    %orig;
-}
-- (void)uninstallIcon:(id)icon animate:(BOOL)animate {
-    if (ADInSet(ADBundleIDOfIcon(icon), ADBlockedUninstallApps)) { ADToastIfEnabled(@"此应用已被禁止卸载"); return; }
-    if (ADOffloadInsteadOfUninstall(ADBundleIDOfIcon(icon))) return;
-    %orig;
-}
-- (void)uninstallIcon:(id)icon animate:(BOOL)animate completion:(id)completion {
-    if (ADInSet(ADBundleIDOfIcon(icon), ADBlockedUninstallApps)) {
-        ADToastIfEnabled(@"此应用已被禁止卸载");
-        if (completion) ((void (^)(void))completion)();
-        return;
-    }
-    %orig;
-}
-%end
 
-%hook SBLeafIcon
-- (BOOL)isUninstallSupported {
-    if (ADInSet(ADBundleIDOfIcon(self), ADBlockedUninstallApps)) return NO;
-    return %orig;
-}
-%end
 
-%hook SBHIconModel
-- (BOOL)isIconVisible:(id)icon {
-    if ([ADFeatureStore hasHiddenApps] && ADInSet(ADBundleIDOfIcon(icon), ADHiddenApps)) return NO;
-    return %orig;
-}
-- (id)visibleIconIdentifiers {
-    if (![ADFeatureStore hasHiddenApps]) return %orig;
-    id ids = %orig;
-    NSSet *hidden = [ADFeatureStore setForKey:ADHiddenApps];
-    if (!hidden.count || ![ids isKindOfClass:NSSet.class]) return ids;
-    NSMutableSet *visible = [ids mutableCopy];
-    [visible minusSet:hidden];
-    return visible;
-}
-%end
-
-%hook SBIconController
-- (BOOL)isIconVisibleForBundleIdentifier:(NSString *)bid {
-    if ([ADFeatureStore hasHiddenApps] && ADInSet(bid, ADHiddenApps)) return NO;
-    return %orig;
-}
-%end
-
-%hook SBApplication
-- (id)badgeValue {
-    if (![ADFeatureStore hasCustomBadges]) return %orig;
-    NSString *bid = [self respondsToSelector:@selector(bundleIdentifier)] ? [self bundleIdentifier] : nil;
-    id custom = bid.length ? [ADFeatureStore dictForKey:ADCustomBadges][bid] : nil;
-    if ([custom isKindOfClass:NSNumber.class]) {
-        return [custom integerValue] > 0 ? custom : nil;
-    }
-    return %orig;
-}
-- (void)setBadgeValue:(id)value {
-    NSString *bid = [self respondsToSelector:@selector(bundleIdentifier)] ? [self bundleIdentifier] : nil;
-    if (bid.length && [value isKindOfClass:NSNumber.class])
-        [ADFeatureStore setDictValue:value forKey:ADRealBadges bundleID:bid];
-    %orig;
-}
-%end
 
 %hook SBNCAlertingController
 - (BOOL)alertOnPresentationForNotificationRequest:(id)request presentingDestination:(id)destination {
@@ -444,15 +402,19 @@ static BOOL ADOffloadInsteadOfUninstall(NSString *bid) {
 
 %hook SBFluidSwitcherViewController
 - (void)didSelectContainer:(id)container modifierFlags:(long long)flags {
-    NSString *bid = nil;
-    @try {
-        id layout = [container respondsToSelector:@selector(appLayout)] ? [container performSelector:@selector(appLayout)] : nil;
-        id roles = [layout respondsToSelector:@selector(rolesToLayoutItemsMap)] ? [layout performSelector:@selector(rolesToLayoutItemsMap)] : nil;
-        for (id item in [roles allValues]) {
-            if ([item respondsToSelector:@selector(bundleIdentifier)]) { bid = [item bundleIdentifier]; break; }
-        }
-    } @catch (id e) {}
+    NSString *bid = ADBundleIDOfContainer(container);
     if (bid.length && ADShouldBlockTap(bid, nil)) return;
+    %orig;
+}
+// 真后台：后台卡片上滑清不掉（锁定/前台名单）。killContainer:forReason:
+// 是 iOS 16+ 多任务上滑杀卡的入口；真机若仍能清掉，说明入口已改名，需日志核对。
+- (void)killContainer:(id)container forReason:(long long)reason {
+    NSString *bid = ADBundleIDOfContainer(container);
+    if (bid.length && [ADFeatureStore boolForKey:ADImmortalEnabled defaultValue:YES] &&
+        (ADInSet(bid, ADImmortalLockedApps) || ADInSet(bid, ADImmortalForegroundApps))) {
+        ADToastIfEnabled(@"真后台锁定中，后台卡片清不掉");
+        return;
+    }
     %orig;
 }
 %end
@@ -492,6 +454,94 @@ static BOOL ADOffloadInsteadOfUninstall(NSString *bid) {
 
 %end
 
+
+// 以下三组只在对应功能真开启时才装 hook：没开启时零 hook、零开销。
+// （hook 本身是跨进程往返，桌面滑动/图标布局时会高频触发，不能常驻。）
+%group UNINSTALL_HOOKS
+%hook SBHIconManager
+- (void)uninstallIcon:(id)icon {
+    if (ADInSet(ADBundleIDOfIcon(icon), ADBlockedUninstallApps)) { ADToastIfEnabled(@"此应用已被禁止卸载"); return; }
+    if (ADOffloadInsteadOfUninstall(ADBundleIDOfIcon(icon))) return;
+    %orig;
+}
+- (void)uninstallIcon:(id)icon animate:(BOOL)animate {
+    if (ADInSet(ADBundleIDOfIcon(icon), ADBlockedUninstallApps)) { ADToastIfEnabled(@"此应用已被禁止卸载"); return; }
+    if (ADOffloadInsteadOfUninstall(ADBundleIDOfIcon(icon))) return;
+    %orig;
+}
+- (void)uninstallIcon:(id)icon animate:(BOOL)animate completion:(id)completion {
+    if (ADInSet(ADBundleIDOfIcon(icon), ADBlockedUninstallApps)) {
+        ADToastIfEnabled(@"此应用已被禁止卸载");
+        if (completion) ((void (^)(void))completion)();
+        return;
+    }
+    %orig;
+}
+%end
+
+%hook SBLeafIcon
+- (BOOL)isUninstallSupported {
+    if (ADInSet(ADBundleIDOfIcon(self), ADBlockedUninstallApps)) return NO;
+    return %orig;
+}
+%end
+%end
+
+%group HIDDEN_HOOKS
+%hook SBHIconModel
+- (BOOL)isIconVisible:(id)icon {
+    if ([ADFeatureStore hasHiddenApps] && ADInSet(ADBundleIDOfIcon(icon), ADHiddenApps)) return NO;
+    return %orig;
+}
+- (id)visibleIconIdentifiers {
+    if (![ADFeatureStore hasHiddenApps]) return %orig;
+    id ids = %orig;
+    NSSet *hidden = [ADFeatureStore setForKey:ADHiddenApps];
+    if (!hidden.count || ![ids isKindOfClass:NSSet.class]) return ids;
+    NSMutableSet *visible = [ids mutableCopy];
+    [visible minusSet:hidden];
+    return visible;
+}
+%end
+
+%hook SBIconController
+- (BOOL)isIconVisibleForBundleIdentifier:(NSString *)bid {
+    if ([ADFeatureStore hasHiddenApps] && ADInSet(bid, ADHiddenApps)) return NO;
+    return %orig;
+}
+%end
+%end
+
+%group BADGE_HOOKS
+%hook SBApplication
+- (id)badgeValue {
+    if (![ADFeatureStore hasCustomBadges]) return %orig;
+    NSString *bid = [self respondsToSelector:@selector(bundleIdentifier)] ? [self bundleIdentifier] : nil;
+    id custom = bid.length ? [ADFeatureStore dictForKey:ADCustomBadges][bid] : nil;
+    if ([custom isKindOfClass:NSNumber.class]) {
+        return [custom integerValue] > 0 ? custom : nil;
+    }
+    return %orig;
+}
+- (void)setBadgeValue:(id)value {
+    NSString *bid = [self respondsToSelector:@selector(bundleIdentifier)] ? [self bundleIdentifier] : nil;
+    if (bid.length && [value isKindOfClass:NSNumber.class])
+        [ADFeatureStore setDictValue:value forKey:ADRealBadges bundleID:bid];
+    %orig;
+}
+%end
+%end
+
+static void ADEnableConditionalHooks(void) {
+    static BOOL uninstallOn, hiddenOn, badgeOn;
+    if (!uninstallOn && ([ADFeatureStore setForKey:ADBlockedUninstallApps].count ||
+        [ADFeatureStore boolForKey:ADOffloadModeEnabled defaultValue:NO])) {
+        %init(UNINSTALL_HOOKS); uninstallOn = YES;
+    }
+    if (!hiddenOn && [ADFeatureStore hasHiddenApps]) { %init(HIDDEN_HOOKS); hiddenOn = YES; }
+    if (!badgeOn && [ADFeatureStore hasCustomBadges]) { %init(BADGE_HOOKS); badgeOn = YES; }
+}
+
 %ctor {
     [ADCustomization reload];
     if ([ADCustomization hasNames]) ADEnableNameCustomization();
@@ -499,14 +549,17 @@ static BOOL ADOffloadInsteadOfUninstall(NSString *bid) {
     [MLGMAppDataSettings observePreferencesWithAppearanceUpdate:^{
         [ADDataViewController refreshAppearance];
     } swipeUpdate:^{
+        // 任意 AppData 偏好变化都走这里：补装条件 hook + 同步可见图标（手势/🔒）。
+        ADEnableConditionalHooks();
         ADRefreshVisibleSwipes();
     }];
     %init(SHARED_HOOKS);
     [ADFeatureStore reload];
     [ADFeatureEngine start];
     %init(FEATURE_HOOKS);
+    ADEnableConditionalHooks();
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (MLGMAppDataSettings.swipeUpEnabled) ADRefreshVisibleSwipes();
+        ADRefreshVisibleSwipes(); // 同步上滑手势 + 真后台🔒指示
         [ADIconManager refreshCustomizations];
     });
 
