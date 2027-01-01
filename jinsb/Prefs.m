@@ -132,7 +132,7 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
         ],
         @"HighFPSNative": @[
             SL(@"fps", @"强制帧率", 120, 60, 120, 1),
-            NOTE(@"120Hz 强制（原生版）：hook 系统动画帧率设置，强制桌面动画和刷新跑满所选帧率。默认关闭，打开开关后重新注入生效；只作用于桌面，不作用于第三方 app 内部。"),
+            NOTE(@"120Hz 强制（原生版）：强制桌面动画和刷新跑满所选帧率，日志里会打印实测帧率。默认关闭，打开开关后重新注入生效；只作用于桌面，不作用于第三方 app 内部。"),
         ],
         @"iPadDock": @[
             CH(@"style", @"Dock 样式", @"iPad 悬浮", @"iPad 悬浮", @"方形", @"圆角", @"传统全宽"),
@@ -141,12 +141,10 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
             SW(@"divider", @"显示分割线", YES),
             SW(@"background", @"显示背景", YES),
             CH(@"bgColor", @"背景颜色", @"玻璃", @"玻璃", @"深色", @"浅色", @"蓝色", @"紫色", @"粉色", @"透明"),
-            SW(@"folders", @"显示文件夹", YES),
             SW(@"swipeReveal", @"应用内底部上滑唤出", YES),
             SW(@"inSwitcher", @"多任务里显示", YES),
             SW(@"hideStock", @"隐藏原 Dock", YES),
-            appList(@"favorites", @"补充应用（原 Dock 不够时补齐）", YES),
-            NOTE(@"iPad 悬浮 Dock：左边是原 Dock 的应用（不够用补充应用补齐到图标数量），分割线右边是最近用过的应用。默认关闭，打开上面的开关后重新注入生效；设置改完立即生效。文件夹点开可看到里面的应用。"),
+            NOTE(@"系统原生 iPad 悬浮 Dock：左边是你的 Dock 应用（长按桌面编辑、拖应用进去，数量在上面调），分割线右边是最近用过的应用，文件夹和应用内底部上滑唤出都是系统自带的。默认关闭，打开上面的开关后重新注入生效；设置改完立即生效。选「传统全宽」恢复原 Dock。"),
         ],
         @"CleanDrawer": @[
             appList(@"favorites", @"收藏应用（不选则用原 Dock 应用）", YES),
