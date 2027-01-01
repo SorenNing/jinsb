@@ -65,6 +65,13 @@ extern NSString *const ADFeatureListItems;
 + (BOOL)hasEngineWork;
 + (BOOL)hasHiddenApps;
 + (BOOL)hasCustomBadges;
+/// 以下同为原子早退标志：对应功能全关时 hook 本体直接 %orig，
+/// 不做任何跨进程调用；且 hook 组只在标志为真时才安装。
++ (BOOL)hasTapWork;        // 禁止打开 / 打开需验证 / 禁止被打开
++ (BOOL)hasNotifWork;      // 屏蔽 / 静音通知
++ (BOOL)hasLaunchWork;     // 禁止打开 / 重定向拦截
++ (BOOL)hasFrontWork;      // 防息屏 / 启动静音 / 应用亮度（需查前台应用）
++ (BOOL)hasAutoClearWork;  // 退出自动清缓存
 
 #pragma mark 集合
 

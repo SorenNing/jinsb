@@ -38,60 +38,104 @@ static BOOL ADIsAppIcon(SBIcon *icon) {
 }
 
 // 图标容器随桌面复用，内部图片视图可能被替换。
-// 偏好代数：偏好一变就 +1，图标同步去重靠它判断要不要重跑。
+// 偏好代数：只有手势/指示器相关配置变化才 +1（见 ADIconWorkSignature），
+// 图标同步去重靠它判断要不要重跑；无关偏好变化不惊动图标。
 static _Atomic unsigned ADPrefGeneration;
 static BOOL ADIconWorkActive;   // 上次全量刷新时手势/指示器是否在工作
+static BOOL ADSharedHooksOn;    // SHARED_HOOKS 是否已安装
 
-static void ADSyncSwipe(SBIconView *view) {
-    UISwipeGestureRecognizer *swipe = view.adSwipeGestureRecognizer;
-    // 旧版注入留下的 Pan 手势必须换掉，否则逐帧回调还在。
-    if (swipe && ![swipe isKindOfClass:UISwipeGestureRecognizer.class]) {
-        if (swipe.view) [view removeGestureRecognizer:swipe];
-        swipe = nil; view.adSwipeGestureRecognizer = nil;
+// 跨进程模型下每一次远程调用都阻塞 SpringBoard 主线程。桌面滑动时
+// 图标被批量复用，同步路径必须做到：同图标同代数重复触发零远程调用。
+// bid 按对象代理指针本地缓存（代理按远程指针缓存、身份稳定），
+// 图标/应用对象查过一次 bundle id 后永不再查。
+static NSMutableDictionary *ADBidCache;   // 对象指针 -> bid（NSNull 表示无）
+static NSString *ADCachedBundleID(id obj, SEL sel) {
+    if (!obj) return nil;
+    if (!ADBidCache) ADBidCache = [NSMutableDictionary dictionary];
+    NSNumber *key = @((uintptr_t)obj);
+    id cached = ADBidCache[key];
+    if (cached) return cached == NSNull.null ? nil : cached;
+    NSString *bid = nil;
+    if ([obj respondsToSelector:sel]) {
+        id raw = [obj performSelector:sel];
+        if ([raw isKindOfClass:NSString.class] && [raw length]) bid = raw;
     }
-    if (swipe && swipe.view == view && swipe.enabled) return;
-    if (!MLGMAppDataSettings.swipeUpEnabled || !ADIsAppIcon(view.icon)) {
-        if (swipe.view) [view removeGestureRecognizer:swipe];
-        return;
-    }
-    if (!swipe) {
-        // 必须用离散 Swipe，不能用 Pan：Pan 的 action/delegate 在手指滑动的
-        // 每一帧（120Hz 触摸移动）都跨进程回调 jinsb，桌面左右滑动时手指
-        // 压着图标，每帧十来次远程调用堵住 SpringBoard 主线程，又卡又烫。
-        // Swipe 只在识别成功那一下回调一次；方向向上与左右翻页不冲突，
-        // simultaneous delegate 保证不被翻页/长按手势吞掉。
-        swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:view action:@selector(appDataDidSwipeUp:)];
-        swipe.direction = UISwipeGestureRecognizerDirectionUp;
-        swipe.cancelsTouchesInView = NO;
-        swipe.delegate = (id)view;
-        view.adSwipeGestureRecognizer = swipe;
-        rl_when_app_gone(swipe, @selector(setEnabled:), NO);
-    }
-    if (!swipe.enabled) swipe.enabled = YES;
-    if (!swipe.view) [view addGestureRecognizer:swipe];
+    if (ADBidCache.count > 1024) [ADBidCache removeAllObjects];
+    ADBidCache[key] = bid ?: NSNull.null;
+    return bid;
+}
+static NSString *ADIconBundleID(id icon) {
+    return ADCachedBundleID(icon, @selector(applicationBundleID));
 }
 
-// 真后台🔒/运行指示器同步。只在 setIcon/didMoveToWindow/偏好变化时调用，
+// 手势对象本地缓存：adSwipeGestureRecognizer 属性 getter 本身是远程调用，
+// 同步热路径不能每次都读它。旧注入留下的 Pan 只在首次同步时查一次属性清掉。
+static NSMutableDictionary *ADSwipeByView;  // view 指针 -> 手势代理
+static NSMutableSet *ADLegacyChecked;       // 已查过旧手势的 view 指针
+
+static void ADSyncSwipe(SBIconView *view, NSString *bid) {
+    if (!ADSwipeByView) ADSwipeByView = [NSMutableDictionary dictionary];
+    if (!ADLegacyChecked) ADLegacyChecked = [NSMutableSet set];
+    NSNumber *key = @((uintptr_t)view);
+    UISwipeGestureRecognizer *swipe = ADSwipeByView[key];
+    if (!swipe && ![ADLegacyChecked containsObject:key]) {
+        [ADLegacyChecked addObject:key];
+        if (ADLegacyChecked.count > 1024) [ADLegacyChecked removeAllObjects];
+        // 旧版注入留下的 Pan 手势必须换掉，否则逐帧回调还在。
+        UISwipeGestureRecognizer *legacy = view.adSwipeGestureRecognizer;
+        if (legacy && [legacy isKindOfClass:UISwipeGestureRecognizer.class]) {
+            swipe = legacy;
+            ADSwipeByView[key] = swipe;
+        } else if (legacy && legacy.view) {
+            [view removeGestureRecognizer:legacy];
+            view.adSwipeGestureRecognizer = nil;
+        }
+    }
+    if (!MLGMAppDataSettings.swipeUpEnabled || !bid.length) {
+        if (swipe) {
+            if (swipe.view) [view removeGestureRecognizer:swipe];
+            [ADSwipeByView removeObjectForKey:key];
+            view.adSwipeGestureRecognizer = nil;
+        }
+        return;
+    }
+    if (swipe) return;  // 已挂好：不读 swipe.view/enabled，零远程调用
+    // 必须用离散 Swipe，不能用 Pan：Pan 的 action/delegate 在手指滑动的
+    // 每一帧（120Hz 触摸移动）都跨进程回调 jinsb，桌面左右滑动时手指
+    // 压着图标，每帧十来次远程调用堵住 SpringBoard 主线程，又卡又烫。
+    // Swipe 只在识别成功那一下回调一次；方向向上与左右翻页不冲突，
+    // simultaneous delegate 保证不被翻页/长按手势吞掉（delegate 只在
+    // 手势状态转换时问一次，不是逐帧）。
+    swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:view action:@selector(appDataDidSwipeUp:)];
+    swipe.direction = UISwipeGestureRecognizerDirectionUp;
+    swipe.cancelsTouchesInView = NO;
+    swipe.delegate = (id)view;
+    view.adSwipeGestureRecognizer = swipe;
+    ADSwipeByView[key] = swipe;
+    rl_when_app_gone(swipe, @selector(setEnabled:), NO);
+    [view addGestureRecognizer:swipe];
+}
+
+// 真后台🔒/运行指示器同步。只在 setIcon/偏好变化时调用，
 // 绝不挂 layoutSubviews：插件代码在 jinsb 进程，hook 每次调用都是跨进程往返，
-// 桌面滑动时每图标每帧 layout 会把 SpringBoard 主线程堵死（上一轮只砍了
-// hook 内部工作、没砍 hook 本身，所以仍卡）。
-static void ADSyncIndicator(SBIconView *view) {
+// 桌面滑动时每图标每帧 layout 会把 SpringBoard 主线程堵死。
+static void ADSyncIndicator(SBIconView *view, NSString *bid) {
     static const void *lockKey = &lockKey;
     UILabel *lock = objc_getAssociatedObject(view, lockKey);
-    NSString *bid = nil;
     BOOL showLock = NO, showDot = NO;
-    if ([ADFeatureStore hasIndicatorWork]) {
-        bid = [view.icon respondsToSelector:@selector(applicationBundleID)] ? view.icon.applicationBundleID : nil;
-        BOOL immortal = bid.length && [ADFeatureStore boolForKey:ADImmortalEnabled defaultValue:YES] &&
+    if ([ADFeatureStore hasIndicatorWork] && bid.length) {
+        BOOL immortal = [ADFeatureStore boolForKey:ADImmortalEnabled defaultValue:YES] &&
             ([ADFeatureStore contains:bid inKey:ADImmortalLockedApps] ||
              [ADFeatureStore contains:bid inKey:ADImmortalForegroundApps]);
         showLock = immortal && [ADFeatureStore boolForKey:ADImmortalLockIndicatorEnabled defaultValue:YES];
         if (!showLock && immortal && [ADFeatureStore boolForKey:ADImmortalIndicatorEnabled defaultValue:YES])
             showDot = YES;
-        if (!showLock && !showDot && bid.length &&
+        if (!showLock && !showDot &&
             [ADFeatureStore boolForKey:RunningIndicatorEnabled defaultValue:NO]) {
-            id app = [[NSClassFromString(@"SBApplicationController") sharedInstance]
-                      applicationWithBundleIdentifier:bid];
+            static id controller;
+            if (!controller)
+                controller = [NSClassFromString(@"SBApplicationController") sharedInstance];
+            id app = [controller applicationWithBundleIdentifier:bid];
             showDot = app && [[app processState] isRunning];
         }
     }
@@ -99,6 +143,7 @@ static void ADSyncIndicator(SBIconView *view) {
         if (lock) { [lock removeFromSuperview]; objc_setAssociatedObject(view, lockKey, nil, OBJC_ASSOCIATION_ASSIGN); }
         return;
     }
+    BOOL created = NO;
     if (!lock) {
         lock = [[UILabel alloc] initWithFrame:CGRectMake(-4, -4, 20, 20)];
         lock.font = [UIFont systemFontOfSize:14];
@@ -109,41 +154,45 @@ static void ADSyncIndicator(SBIconView *view) {
         [view addSubview:lock];
         objc_setAssociatedObject(view, lockKey, lock, OBJC_ASSOCIATION_ASSIGN);
         rl_when_app_gone(lock, @selector(removeFromSuperview), 0);
+        created = YES;
     }
     lock.text = showLock ? @"🔒" : @"●";
     lock.textColor = UIColor.systemGreenColor;
-    [view bringSubviewToFront:lock];
+    if (created) [view bringSubviewToFront:lock];
 }
 
-static void ADSyncIconView(SBIconView *view) {
-    // setIcon:/setIcon:animated:/didMoveToWindow 常在同一瞬间连发三次，
-    // 每次同步都有远程调用（swipe.view/enabled 等）。本地按代理指针去重：
-    // 同一代偏好下 0.5 秒内同步过就跳过，偏好变化代数 +1 立刻重跑，
-    // 🔒开关即时生效不受影响。
-    static NSMutableDictionary *synced;   // view 指针 -> @[代数, 时间]
+// 同步入口：view+icon+代数都没变就直接返回（零远程调用）。
+// 桌面翻页时图标批量复用，setIcon 连发，靠这里把重复同步全挡掉；
+// 手势/指示器相关偏好变化时代数 +1，立刻重跑，🔒开关即时生效。
+static void ADSyncIconView(SBIconView *view, SBIcon *icon) {
+    static NSMutableDictionary *synced;   // view 指针 -> @[代数, icon 指针]
     if (!synced) synced = [NSMutableDictionary dictionary];
     NSNumber *key = @((uintptr_t)view);
     NSArray *last = synced[key];
-    double now = CFAbsoluteTimeGetCurrent();
     unsigned gen = ADPrefGeneration;
-    if (last && [last[0] unsignedIntValue] == gen && now - [last[1] doubleValue] < 0.5) return;
+    if (last && [last[0] unsignedIntValue] == gen &&
+        [last[1] unsignedLongLongValue] == (uintptr_t)icon) return;
     if (synced.count > 512) [synced removeAllObjects];
-    synced[key] = @[@(gen), @(now)];
-    ADSyncSwipe(view);
-    ADSyncIndicator(view);
+    synced[key] = @[@(gen), @((uintptr_t)icon)];
+    NSString *bid = ADIconBundleID(icon);
+    ADSyncSwipe(view, bid);
+    ADSyncIndicator(view, bid);
 }
 
 static void ADSyncListSwipes(UIView *list, Class iconClass, NSHashTable *seen) {
     for (UIView *child in list.subviews) {
         if ([seen containsObject:child]) continue;
         [seen addObject:child];
-        if ([child isKindOfClass:iconClass]) ADSyncIconView((SBIconView *)child);
-        else ADSyncListSwipes(child, iconClass, seen);
+        if ([child isKindOfClass:iconClass]) {
+            SBIconView *view = (SBIconView *)child;
+            ADSyncIconView(view, view.icon);
+        } else ADSyncListSwipes(child, iconClass, seen);
     }
 }
 
 // 单次查找最多返回 64 个视图，满额时按桌面分页补全。
 static void ADRefreshVisibleSwipesNow(void) {
+    if (!ADSharedHooksOn) return;
     // 手势关、指示器无活、且上次也 inactive：不用扫整个视图树
     // （rl_find_views 是跨进程遍历 SpringBoard 全部窗口，很贵）。
     // 从 active 变 inactive 的那一次仍要扫，把残留手势/🔒清掉。
@@ -151,7 +200,7 @@ static void ADRefreshVisibleSwipesNow(void) {
     if (!active && !ADIconWorkActive) return;
     ADIconWorkActive = active;
     NSArray *views = rl_find_views("SBIconView");
-    for (SBIconView *view in views) ADSyncIconView(view);
+    for (SBIconView *view in views) ADSyncIconView(view, view.icon);
     if (views.count < 64) return;
     NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
     for (SBIconView *view in views) [seen addObject:view];
@@ -159,7 +208,7 @@ static void ADRefreshVisibleSwipesNow(void) {
     for (UIView *list in rl_find_views("SBIconListView")) ADSyncListSwipes(list, iconClass, seen);
 }
 
-// 刷新防抖：图标复用/翻页时多次触发只扫一遍。
+// 刷新防抖：多次触发只扫一遍。
 static void ADRefreshVisibleSwipes(void) {
     static dispatch_block_t pending;
     if (pending) dispatch_block_cancel(pending);
@@ -168,28 +217,40 @@ static void ADRefreshVisibleSwipes(void) {
                    dispatch_get_main_queue(), pending);
 }
 
+// 手势/指示器相关配置签名：签名没变，偏好变化就不扫视图树、不惊动图标。
+static NSString *ADIconWorkSignature(void) {
+    NSMutableString *sig = [NSMutableString stringWithFormat:@"%d%d%d%d%d%d|",
+        MLGMAppDataSettings.swipeUpEnabled,
+        [ADFeatureStore boolForKey:ADImmortalEnabled defaultValue:YES],
+        [ADFeatureStore boolForKey:ADImmortalIndicatorEnabled defaultValue:YES],
+        [ADFeatureStore boolForKey:ADImmortalLockIndicatorEnabled defaultValue:YES],
+        [ADFeatureStore boolForKey:RunningIndicatorEnabled defaultValue:NO],
+        [ADFeatureStore hasIndicatorWork]];
+    for (NSString *key in @[ADImmortalLockedApps, ADImmortalForegroundApps]) {
+        NSArray *sorted = [[ADFeatureStore setForKey:key] allObjects];
+        [sig appendString:[[sorted sortedArrayUsingSelector:@selector(compare:)]
+                           componentsJoinedByString:@","]];
+        [sig appendString:@"|"];
+    }
+    return sig;
+}
+
 %group SHARED_HOOKS
 
 %hook SBIconView
 
 %property (nonatomic, retain) UISwipeGestureRecognizer *adSwipeGestureRecognizer;
 
-- (void)didMoveToWindow {
-    %orig;
-    if (self.window) ADSyncIconView(self);
-}
-
-- (void)setIcon:(SBIcon *)icon {
-    %orig;
-    if (self.window) ADSyncIconView(self);
-}
-
-- (void)setIcon:(SBIcon *)icon animated:(BOOL)animated {
-    %orig;
-    if (self.window) ADSyncIconView(self);
-}
+// 只挂 setIcon: 一条（Themes 插件同款，桌面图标复用必走这里）。
+// didMoveToWindow/setIcon:animated: 一并挂上等于每图标翻页时三次
+// 跨进程往返；手势/🔒挂在 view 上不随窗口增减，setIcon 同步足够，
+// 注入时已在桌面的图标由 ctor 全量刷新补齐。
 // 注意：不要 hook layoutSubviews。桌面滑动时每图标每帧调用，
 // 跨进程 hook 往返本身就足以造成整页滑动卡顿。
+- (void)setIcon:(SBIcon *)icon {
+    %orig;
+    ADSyncIconView(self, icon);
+}
 
 %new
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
@@ -213,7 +274,7 @@ static void ADRefreshVisibleSwipes(void) {
 %hook SBLeafIcon
 - (NSString *)displayNameForLocation:(NSString *)location {
     if ([ADCustomization hasNames]) {
-        NSString *name = [ADCustomization nameForIdentifier:self.applicationBundleID];
+        NSString *name = [ADCustomization nameForIdentifier:ADIconBundleID(self)];
         if (name) return name;
     }
     return %orig;
@@ -222,7 +283,7 @@ static void ADRefreshVisibleSwipes(void) {
 %hook SBHApplicationIcon
 - (NSString *)applicationDisplayName {
     if ([ADCustomization hasNames]) {
-        NSString *name = [ADCustomization nameForIdentifier:self.applicationBundleID];
+        NSString *name = [ADCustomization nameForIdentifier:ADIconBundleID(self)];
         if (name) return name;
     }
     return %orig;
@@ -233,20 +294,20 @@ static void ADRefreshVisibleSwipes(void) {
 %group APPDATA_ICON_HOOKS
 %hook SBIconImageView
 - (BOOL)shouldDisplayImageLayer {
-    if ([ADCustomization hasIcons] && [ADIconManager customImageForBundleID:self.icon.applicationBundleID]) return NO;
+    if ([ADCustomization hasIcons] && [ADIconManager customImageForBundleID:ADIconBundleID(self.icon)]) return NO;
     return %orig;
 }
 - (BOOL)shouldForceBitmapImages {
-    if ([ADCustomization hasIcons] && [ADCustomization hasIconForIdentifier:self.icon.applicationBundleID]) return YES;
+    if ([ADCustomization hasIcons] && [ADCustomization hasIconForIdentifier:ADIconBundleID(self.icon)]) return YES;
     return %orig;
 }
 - (void)updateImageContentsWithImage:(UIImage *)image imageAppearance:(id)appearance animated:(BOOL)animated shouldClearDisplayedLayer:(BOOL)clearLayer {
-    UIImage *custom = [ADCustomization hasIcons] ? [ADIconManager customImageForBundleID:self.icon.applicationBundleID] : nil;
+    UIImage *custom = [ADCustomization hasIcons] ? [ADIconManager customImageForBundleID:ADIconBundleID(self.icon)] : nil;
     if (custom) rl_when_app_gone(self, @selector(updateImageContentsAnimated:), NO);
     %orig(custom ?: image, appearance, animated, custom ? YES : clearLayer);
 }
 - (void)applyImageLayerView:(id)layerView animated:(BOOL)animated shouldClearDisplayedImage:(BOOL)clearImage {
-    UIImage *custom = layerView && [ADCustomization hasIcons] ? [ADIconManager customImageForBundleID:self.icon.applicationBundleID] : nil;
+    UIImage *custom = layerView && [ADCustomization hasIcons] ? [ADIconManager customImageForBundleID:ADIconBundleID(self.icon)] : nil;
     if (custom) {
         [self updateImageContentsWithImage:custom imageAppearance:self.effectiveIconImageAppearance animated:animated shouldClearDisplayedLayer:YES];
     } else {
@@ -317,11 +378,7 @@ BOOL ADEnableIconCustomization(void) {
 #pragma mark - AppData 2.1.1 功能 hooks（面板外观不变，只补功能）
 
 static NSString *ADBundleIDOfIcon(id icon) {
-    if ([icon respondsToSelector:@selector(applicationBundleID)]) {
-        id bid = [icon applicationBundleID];
-        if ([bid isKindOfClass:NSString.class] && [bid length]) return bid;
-    }
-    return nil;
+    return ADIconBundleID(icon);
 }
 static BOOL ADInSet(NSString *bid, NSString *key) {
     return bid.length && [ADFeatureStore contains:bid inKey:key];
@@ -427,10 +484,13 @@ static BOOL ADContainerIsImmortal(id container) {
 }
 
 
-%group FEATURE_HOOKS
+// 功能 hook 按组条件安装：对应名单全空时整组不装，零 hook 零开销；
+// 装上后功能再关掉，body 第一行本地标志早退，不做跨进程调用。
+%group TAP_HOOKS
 
 %hook SBIconView
 - (void)_handleTap {
+    if (![ADFeatureStore hasTapWork]) { %orig; return; }
     NSString *bid = ADBundleIDOfIcon(self.icon);
     __weak SBIconView *weakSelf = self;
     if (ADShouldBlockTap(bid, ^{ [weakSelf _handleTap]; })) return;
@@ -441,8 +501,13 @@ static BOOL ADContainerIsImmortal(id container) {
 
 
 
+%end
+
+%group NOTIF_HOOKS
+
 %hook SBNCAlertingController
 - (BOOL)alertOnPresentationForNotificationRequest:(id)request presentingDestination:(id)destination {
+    if (![ADFeatureStore hasNotifWork]) return %orig;
     NSString *bid = nil;
     @try {
         id section = [request respondsToSelector:@selector(sectionIdentifier)] ? [request sectionIdentifier] : nil;
@@ -454,8 +519,13 @@ static BOOL ADContainerIsImmortal(id container) {
 }
 %end
 
+%end
+
+%group SWITCHER_HOOKS
+
 %hook SBFluidSwitcherViewController
 - (void)didSelectContainer:(id)container modifierFlags:(long long)flags {
+    if (![ADFeatureStore hasTapWork]) { %orig; return; }
     NSString *bid = ADBundleIDOfContainer(container);
     if (bid.length && ADShouldBlockTap(bid, nil)) return;
     %orig;
@@ -489,12 +559,17 @@ static BOOL ADContainerIsImmortal(id container) {
 }
 %end
 
+%end
+
+%group SPRINGBOARD_HOOKS
+
 %hook SpringBoard
 - (void)frontDisplayDidChange:(id)display {
     %orig;
-    [ADFeatureEngine refresh];
+    if ([ADFeatureStore hasEngineWork]) [ADFeatureEngine refresh];
 }
 - (BOOL)launchApplicationWithIdentifier:(NSString *)bid suspended:(BOOL)suspended {
+    if (![ADFeatureStore hasLaunchWork]) return %orig;
     // 重定向拦截：当前前台应用设了规则时，禁止它打开其他应用/App Store/Safari
     @try {
         id front = [self respondsToSelector:@selector(_accessibilityFrontMostApplication)]
@@ -586,7 +661,7 @@ static BOOL ADContainerIsImmortal(id container) {
 %hook SBApplication
 - (id)badgeValue {
     if (![ADFeatureStore hasCustomBadges]) return %orig;
-    NSString *bid = [self respondsToSelector:@selector(bundleIdentifier)] ? [self bundleIdentifier] : nil;
+    NSString *bid = ADCachedBundleID(self, @selector(bundleIdentifier));
     id custom = bid.length ? [ADFeatureStore dictForKey:ADCustomBadges][bid] : nil;
     if ([custom isKindOfClass:NSNumber.class]) {
         return [custom integerValue] > 0 ? custom : nil;
@@ -594,7 +669,7 @@ static BOOL ADContainerIsImmortal(id container) {
     return %orig;
 }
 - (void)setBadgeValue:(id)value {
-    NSString *bid = [self respondsToSelector:@selector(bundleIdentifier)] ? [self bundleIdentifier] : nil;
+    NSString *bid = ADCachedBundleID(self, @selector(bundleIdentifier));
     if (bid.length && [value isKindOfClass:NSNumber.class])
         [ADFeatureStore setDictValue:value forKey:ADRealBadges bundleID:bid];
     %orig;
@@ -602,47 +677,69 @@ static BOOL ADContainerIsImmortal(id container) {
 %end
 %end
 
+// 全部 hook 组条件安装：功能没开就不装。装上后关掉靠 body 本地标志早退
+// （hook 无法卸载）。偏好变化时补装新开启的功能。
 static void ADEnableConditionalHooks(void) {
-    static BOOL uninstallOn, hiddenOn, badgeOn;
+    static BOOL sharedOn, tapOn, notifOn, switcherOn, springboardOn;
+    static BOOL uninstallOn, hiddenOn, badgeOn, menuOn;
+    if (!sharedOn && (MLGMAppDataSettings.swipeUpEnabled || [ADFeatureStore hasIndicatorWork])) {
+        %init(SHARED_HOOKS); sharedOn = YES; ADSharedHooksOn = YES;
+    }
+    if (!tapOn && [ADFeatureStore hasTapWork]) { %init(TAP_HOOKS); tapOn = YES; }
+    if (!notifOn && [ADFeatureStore hasNotifWork]) { %init(NOTIF_HOOKS); notifOn = YES; }
+    if (!switcherOn && ([ADFeatureStore hasImmortalApps] || [ADFeatureStore hasTapWork])) {
+        %init(SWITCHER_HOOKS); switcherOn = YES;
+    }
+    if (!springboardOn && ([ADFeatureStore hasLaunchWork] || [ADFeatureStore hasEngineWork])) {
+        %init(SPRINGBOARD_HOOKS); springboardOn = YES;
+    }
     if (!uninstallOn && ([ADFeatureStore setForKey:ADBlockedUninstallApps].count ||
         [ADFeatureStore boolForKey:ADOffloadModeEnabled defaultValue:NO])) {
         %init(UNINSTALL_HOOKS); uninstallOn = YES;
     }
     if (!hiddenOn && [ADFeatureStore hasHiddenApps]) { %init(HIDDEN_HOOKS); hiddenOn = YES; }
     if (!badgeOn && [ADFeatureStore hasCustomBadges]) { %init(BADGE_HOOKS); badgeOn = YES; }
+    if (!menuOn && MLGMAppDataSettings.forceTouchMenuEnabled) {
+        Class menuProvider = NSClassFromString(@"SBHIconViewApplicationShortcutsContextMenuProvider");
+        if ([menuProvider instancesRespondToSelector:@selector(effectiveApplicationShortcutItemsForIconView:)]
+            && [menuProvider respondsToSelector:@selector(activateShortcut:withBundleIdentifier:forIconView:)]) {
+            %init(CONTEXT_MENU_PROVIDER_HOOKS); menuOn = YES;
+        } else {
+            Class iconView = NSClassFromString(@"SBIconView");
+            if ([iconView instancesRespondToSelector:@selector(effectiveApplicationShortcutItems)]
+                && [iconView respondsToSelector:@selector(activateShortcut:withBundleIdentifier:forIconView:)]) {
+                %init(ICON_VIEW_CONTEXT_MENU_HOOKS); menuOn = YES;
+            }
+        }
+    }
 }
 
 %ctor {
     [ADCustomization reload];
     if ([ADCustomization hasNames]) ADEnableNameCustomization();
     if ([ADCustomization hasIcons]) ADEnableIconCustomization();
+    [ADFeatureStore reload];
+    __block NSString *iconSig = nil;
     [MLGMAppDataSettings observePreferencesWithAppearanceUpdate:^{
         [ADDataViewController refreshAppearance];
     } swipeUpdate:^{
-        // 任意 AppData 偏好变化都走这里：补装条件 hook + 同步可见图标（手势/🔒）。
-        ADPrefGeneration++;
+        // 任意 AppData 偏好变化都走这里：补装条件 hook + 引擎启停；
+        // 只有手势/指示器相关配置变了才惊动图标（代数 +1 + 扫视图树），
+        // 改个无关开关不该让桌面全部图标重新同步一遍。
         ADEnableConditionalHooks();
-        ADRefreshVisibleSwipes();
+        [ADFeatureEngine updateWorkState];
+        NSString *sig = ADIconWorkSignature();
+        if (![sig isEqualToString:iconSig]) {
+            iconSig = sig;
+            ADPrefGeneration++;
+            ADRefreshVisibleSwipes();
+        }
     }];
-    %init(SHARED_HOOKS);
-    [ADFeatureStore reload];
-    [ADFeatureEngine start];
-    %init(FEATURE_HOOKS);
     ADEnableConditionalHooks();
+    [ADFeatureEngine updateWorkState];
+    iconSig = ADIconWorkSignature();
     dispatch_async(dispatch_get_main_queue(), ^{
         ADRefreshVisibleSwipes(); // 同步上滑手势 + 真后台🔒指示
         [ADIconManager refreshCustomizations];
     });
-
-    Class menuProvider = NSClassFromString(@"SBHIconViewApplicationShortcutsContextMenuProvider");
-    if ([menuProvider instancesRespondToSelector:@selector(effectiveApplicationShortcutItemsForIconView:)]
-        && [menuProvider respondsToSelector:@selector(activateShortcut:withBundleIdentifier:forIconView:)]) {
-        %init(CONTEXT_MENU_PROVIDER_HOOKS);
-    } else {
-        Class iconView = NSClassFromString(@"SBIconView");
-        if ([iconView instancesRespondToSelector:@selector(effectiveApplicationShortcutItems)]
-            && [iconView respondsToSelector:@selector(activateShortcut:withBundleIdentifier:forIconView:)]) {
-            %init(ICON_VIEW_CONTEXT_MENU_HOOKS);
-        }
-    }
 }

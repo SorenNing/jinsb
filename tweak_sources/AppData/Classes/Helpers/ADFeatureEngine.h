@@ -11,8 +11,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface ADFeatureEngine : NSObject
 
-/// 启动 2 秒轮询（重复调用无副作用）。应在 tweak 初始化时调用一次。
-+ (void)start;
+/// 按当前配置启停轮询：无引擎工作（真后台/防息屏/静音/亮度/清缓存
+/// 全关）时停表零唤醒；有工作才建 4 秒定时器。ctor 与偏好变化时调用。
++ (void)updateWorkState;
 
 /// 配置变化后调用：重读配置并立即刷新一轮（断言/息屏/亮度/静音/清缓存检查）。
 + (void)refresh;

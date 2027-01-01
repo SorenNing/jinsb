@@ -49,21 +49,26 @@ static UIView *ADToastView;
 
 #pragma mark - 公开 API
 
-+ (void)start {
++ (void)updateWorkState {
+    BOOL work = [ADFeatureStore hasEngineWork];
     @synchronized (self) {
-        if (ADTimer) return;
-        [ADFeatureStore reload];
-        // dispatch_get_main_queue 在 tweak 环境已被重定向为 tweak 队列，
-        // 与 hook/面板同一队列，避免与 SpringBoard 代理对象并发访问。
-        ADTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-        if (!ADTimer) return;
-        dispatch_source_set_timer(ADTimer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
-                                  4 * NSEC_PER_SEC, NSEC_PER_SEC);
-        dispatch_source_set_event_handler(ADTimer, ^{
-            [ADFeatureEngine tick];
-        });
-        dispatch_resume(ADTimer);
+        if (!work) {
+            if (ADTimer) { dispatch_source_cancel(ADTimer); ADTimer = nil; }
+        } else if (!ADTimer) {
+            // dispatch_get_main_queue 在 tweak 环境已被重定向为 tweak 队列，
+            // 与 hook/面板同一队列，避免与 SpringBoard 代理对象并发访问。
+            ADTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+            if (!ADTimer) return;
+            dispatch_source_set_timer(ADTimer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
+                                      4 * NSEC_PER_SEC, NSEC_PER_SEC);
+            dispatch_source_set_event_handler(ADTimer, ^{
+                [ADFeatureEngine tick];
+            });
+            dispatch_resume(ADTimer);
+        }
     }
+    // 有活立即跑一轮；没活也跑一轮，把残留断言/息屏/亮度/音量恢复掉，
+    // 之后定时器已停，零唤醒。
     dispatch_async(dispatch_get_main_queue(), ^{
         [ADFeatureEngine tick];
     });
@@ -97,17 +102,25 @@ static UIView *ADToastView;
 #pragma mark - 轮询主流程
 
 + (void)tick {
-    if (![ADFeatureStore hasEngineWork] && !ADAssertions.count) return; // 没开启功能不轮询干活
+    if (![ADFeatureStore hasEngineWork] && !ADAssertions.count &&
+        ADIdleTimerApplied != 1 && !ADBrightnessBundleID && !ADMutedBundleID) return;
     @synchronized (self) {
-        @try { [self maintainImmortalAssertions]; } @catch (id e) {}
-        NSString *front = nil;
-        @try { front = [self frontmostBundleID]; } @catch (id e) {}
-        if (front.length) {
-            @try { [self applyKeepAwakeForFrontmost:front]; } @catch (id e) {}
-            @try { [self applyBrightnessForFrontmost:front]; } @catch (id e) {}
-            @try { [self applyMuteForFrontmost:front]; } @catch (id e) {}
+        // 每项只在对应名单非空时跑：查前台应用/逐个应用查 pid 都是
+        // 跨进程调用，只开真后台时不该顺带把防息屏/亮度/清缓存全查一遍。
+        if ([ADFeatureStore hasImmortalApps] || ADAssertions.count)
+            @try { [self maintainImmortalAssertions]; } @catch (id e) {}
+        if ([ADFeatureStore hasFrontWork] || ADIdleTimerApplied == 1 ||
+            ADBrightnessBundleID || ADMutedBundleID) {
+            NSString *front = nil;
+            @try { front = [self frontmostBundleID]; } @catch (id e) {}
+            if (front.length) {
+                @try { [self applyKeepAwakeForFrontmost:front]; } @catch (id e) {}
+                @try { [self applyBrightnessForFrontmost:front]; } @catch (id e) {}
+                @try { [self applyMuteForFrontmost:front]; } @catch (id e) {}
+            }
         }
-        @try { [self checkAutoClearCache]; } @catch (id e) {}
+        if ([ADFeatureStore hasAutoClearWork])
+            @try { [self checkAutoClearCache]; } @catch (id e) {}
     }
 }
 
@@ -115,10 +128,16 @@ static UIView *ADToastView;
 
 + (SBApplication *)sbApplicationForBundleID:(NSString *)bundleID {
     @try {
-        Class cls = NSClassFromString(@"SBApplicationController");
-        if (!cls || ![cls respondsToSelector:@selector(sharedInstance)]) return nil;
-        id controller = [cls sharedInstance];
-        if (![controller respondsToSelector:@selector(applicationWithBundleIdentifier:)]) return nil;
+        static id controller;
+        if (!controller) {
+            Class cls = NSClassFromString(@"SBApplicationController");
+            if (!cls || ![cls respondsToSelector:@selector(sharedInstance)]) return nil;
+            controller = [cls sharedInstance];
+            if (![controller respondsToSelector:@selector(applicationWithBundleIdentifier:)]) {
+                controller = nil;
+                return nil;
+            }
+        }
         return [controller applicationWithBundleIdentifier:bundleID];
     } @catch (id e) {
         return nil;

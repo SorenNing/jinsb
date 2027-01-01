@@ -107,6 +107,11 @@ static _Atomic BOOL ADImmortalAppsFlag;
 static _Atomic BOOL ADEngineWorkFlag;
 static _Atomic BOOL ADHiddenAppsFlag;
 static _Atomic BOOL ADCustomBadgesFlag;
+static _Atomic BOOL ADTapWorkFlag;
+static _Atomic BOOL ADNotifWorkFlag;
+static _Atomic BOOL ADLaunchWorkFlag;
+static _Atomic BOOL ADFrontWorkFlag;
+static _Atomic BOOL ADAutoClearWorkFlag;
 
 // 调用前必须已持有锁。没开启的功能不让热路径/轮询干活。
 static void ADUpdateWorkFlagsLocked(void) {
@@ -121,6 +126,17 @@ static void ADUpdateWorkFlagsLocked(void) {
         ADSets[ADAutoClearCacheApps].count || ADDicts[ADAppBrightness].count;
     ADHiddenAppsFlag = ADSets[ADHiddenApps].count > 0;
     ADCustomBadgesFlag = ADDicts[ADCustomBadges].count > 0;
+    BOOL blockBeingOpened = NO;
+    for (id rules in ADDicts[ADRedirectRules].allValues)
+        if ([rules isKindOfClass:NSArray.class] && [rules containsObject:@"blockBeingOpened"])
+            blockBeingOpened = YES;
+    ADTapWorkFlag = ADSets[ADBlockedLaunchApps].count || ADSets[ADRequireAuthApps].count || blockBeingOpened;
+    ADNotifWorkFlag = ADSets[ADBlockedNotifications].count || ADSets[ADMutedNotifications].count;
+    ADLaunchWorkFlag = ADSets[ADBlockedLaunchApps].count ||
+        ADDicts[ADRedirectRules].count || ADDicts[CustomBlockedApplications].count;
+    ADFrontWorkFlag = ADSets[ADKeepAwakeApps].count || ADSets[ADMutedLaunchApps].count ||
+        ADDicts[ADAppBrightness].count;
+    ADAutoClearWorkFlag = ADSets[ADAutoClearCacheApps].count > 0;
 }
 
 static NSSet<NSString *> *ADValidatedSet(id raw) {
@@ -239,6 +255,31 @@ static BOOL ADIsPlistValue(id value) {
 + (BOOL)hasCustomBadges {
     if (!ADLoadedFlag) [self reload];
     return ADCustomBadgesFlag;
+}
+
++ (BOOL)hasTapWork {
+    if (!ADLoadedFlag) [self reload];
+    return ADTapWorkFlag;
+}
+
++ (BOOL)hasNotifWork {
+    if (!ADLoadedFlag) [self reload];
+    return ADNotifWorkFlag;
+}
+
++ (BOOL)hasLaunchWork {
+    if (!ADLoadedFlag) [self reload];
+    return ADLaunchWorkFlag;
+}
+
++ (BOOL)hasFrontWork {
+    if (!ADLoadedFlag) [self reload];
+    return ADFrontWorkFlag;
+}
+
++ (BOOL)hasAutoClearWork {
+    if (!ADLoadedFlag) [self reload];
+    return ADAutoClearWorkFlag;
 }
 
 #pragma mark - 集合
