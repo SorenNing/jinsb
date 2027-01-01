@@ -54,9 +54,11 @@ int fc_kwrite64(const char *what, uint64_t address, uint64_t value, int live) {
     return -1;
 }
 
-// This process' proc: allproc, newest first.
-static uint64_t find_proc(void) {
-    uint64_t p = 0; int32_t self = getpid();
+// A process' proc by pid: allproc, newest first. Only the list link and the pid are read, and every hop is
+// stripped and range-checked: the list changes while it is walked, and reading a field deep inside a proc that
+// has just exited (freed, MTE tag changed) is a kernel panic, so nothing else of a stranger's proc is touched.
+uint64_t fc_find_proc(int pid) {
+    uint64_t p = 0; int32_t self = pid;
     if (fc_kread(gLayout.allproc + gInfo.kernelSlide, &p, 8)) return 0;
     if (kptr(fc_strip(p))) gHeapAnchor = fc_strip(p);
     for (int i = 0; i < 4096 && (p = fc_strip(p)) && kptr(p); i++) {
@@ -67,6 +69,7 @@ static uint64_t find_proc(void) {
     }
     return 0;
 }
+static uint64_t find_proc(void) { return fc_find_proc(getpid()); }
 uint64_t fc_proc(void) { return gProc; }
 uint64_t fc_task(void) { return gTask; }
 

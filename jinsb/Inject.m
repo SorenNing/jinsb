@@ -160,13 +160,13 @@ static uint64_t sign_once(int op, uint64_t val, uint64_t mod) {
 // Target mode (launch argument target=<process name>): the target is an ordinary app instead of SpringBoard.
 // g_nopac (argument nopac): the target is an arm64 (not arm64e) process - its pointers carry no signatures, thread
 // states go in and out with the NO_PTRAUTH flag, nothing is signed and the signer thread is not needed.
-static NSString *g_target, *g_tbid, *g_tdir; static int g_nopac; int g_inj_armed; static int g_live;      /* live: target and this app are both on screen (side by side) - kernel access stays, the plain one-part flow is used */
+static NSString *g_target, *g_tbid, *g_tdir; static int g_nopac, g_tpid; int g_inj_armed; static int g_live;      /* live: target and this app are both on screen (side by side) - kernel access stays, the plain one-part flow is used */
 static uint64_t g_candX[8], g_candT[8]; static int g_ncand;
 uint32_t inj_state_flags(uint32_t flags) { return g_nopac ? flags : flags & 0xff000000u; }
 NSString *inj_target_bundle(void) { return g_tbid; }
 int inj_target_alive(void) { extern uint64_t g_inj_sbpid; return !g_inj_sbpid || !kill((pid_t)g_inj_sbpid, 0) || errno != ESRCH; }
-void inject_set_target(NSString *executable, NSString *bundle, NSString *container, int arm64e) {
-    g_target = [executable copy]; g_tbid = [bundle copy]; g_tdir = [container copy]; g_nopac = !arm64e; g_live = 0; g_ncand = 0;
+void inject_set_target(NSString *executable, NSString *bundle, NSString *container, int arm64e, int pid) {
+    g_target = [executable copy]; g_tbid = [bundle copy]; g_tdir = [container copy]; g_nopac = !arm64e; g_live = 0; g_ncand = 0; g_tpid = pid;
 }
 uint64_t inj_sign(int op, uint64_t val, uint64_t mod) {
     if (g_nopac) return val;
@@ -500,6 +500,17 @@ static int target_find(uint64_t *task) {
     if (0) L(@"[INJ] containers: %d entries (error %@), %d metadata files readable; identifiers: %@", (int)ls.count, le.localizedDescription, nmd, [ids componentsJoinedByString:@" "]);
     }
     CHECK(g_tdir, "data container of %s not found", g_tbid.UTF8String ?: "(no tbid= argument)");
+    // By pid when the caller knows it (the app page does, and the target is SIGSTOPped meanwhile): allproc is
+    // walked reading only link + pid, as for this app's own proc. The name walk below reads p_name deep inside
+    // every proc on the list, both ways; a proc that exits during it is freed memory and the read panics the
+    // kernel (Douyin, 2027-01-01: reboot right after "entering", before any thread was armed).
+    if (g_tpid > 0) { uint64_t found = 0;
+        for (int i = 0; i < 4 && !found; i++) { if (i) usleep(300000); found = fc_find_proc(g_tpid); }
+        CHECK(found, "the process "%s" (pid %d) is not running - start the app first, then this one", g_target.UTF8String, g_tpid);
+        char nm[0x18] = {0}; if (!kr(found + O->i_proc_name, nm, 0x18)) { nm[15] = 0;
+            CHECK(!strncmp(nm, g_target.UTF8String, 15), "pid %d is "%s", not "%s"", g_tpid, nm, g_target.UTF8String); }
+        L(@"[INJ] target proc 0x%llx (\"%@\", pid %d)", found, g_target, g_tpid);
+        *task = fc_strip(found) + O->o_task_proc; return 0; }
     uint64_t own = fc_proc(), found = 0; const uint64_t M = 0x00fffff000000000ull; char nm[0x18];
     // the kernel's process list, both ways from this app's proc: newer processes (towards the head, which lies outside
     // the heap) and older ones (the list ends with the kernel's own proc)

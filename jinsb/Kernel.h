@@ -11,6 +11,7 @@ int fc_kernel_39bit(void);                                      // 1 = kernel ad
 uint64_t fc_strip(uint64_t pointer);                            // removes a pointer signature
 uint64_t fc_proc(void);                                         // this process' proc
 uint64_t fc_task(void);                                         // this process' task
+uint64_t fc_find_proc(int pid);                                 // a process' proc by pid, walking allproc as find_proc does (link + pid only)
 
 // One aligned 64-bit store, read back afterwards. What other threads can see on the way:
 //   new value above the old one   one atomic store (old -> new)

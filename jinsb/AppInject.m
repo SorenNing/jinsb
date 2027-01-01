@@ -16,11 +16,11 @@ extern void app_log(const char *line);
 
 // ---------------- the engines ----------------
 #define ENGINE(n) \
-    extern void ae##n##_inject_set_target(NSString *, NSString *, NSString *, int); extern int ae##n##_inject_bootstrap(void), ae##n##_inject_app_channel(void), ae##n##_rl_start(void), ae##n##_g_rl_ready, ae##n##_g_inj_armed; \
+    extern void ae##n##_inject_set_target(NSString *, NSString *, NSString *, int, int); extern int ae##n##_inject_bootstrap(void), ae##n##_inject_app_channel(void), ae##n##_rl_start(void), ae##n##_g_rl_ready, ae##n##_g_inj_armed; \
     extern void ae##n##_script_set_active(NSString *, BOOL); extern BOOL ae##n##_script_is_running(NSString *); extern NSString *ae##n##_script_eval(NSString *), *ae##n##_rl_hook_stats(void); extern dispatch_queue_t ae##n##_rl_tweak_queue(void); extern int ae##n##_inj_target_alive(void);
 ENGINE(1) ENGINE(2) ENGINE(3)
 typedef struct {
-    void (*set_target)(NSString *, NSString *, NSString *, int); int (*bootstrap)(void), (*channel)(void), (*start)(void), *ready, *armed;
+    void (*set_target)(NSString *, NSString *, NSString *, int, int); int (*bootstrap)(void), (*channel)(void), (*start)(void), *ready, *armed;
     void (*set_active)(NSString *, BOOL); BOOL (*is_running)(NSString *); NSString *(*eval)(NSString *), *(*stats)(void); int (*alive)(void);
     __unsafe_unretained NSString *bundle; int used;
 } engine;
@@ -88,7 +88,7 @@ static NSString *enter(NSString *bundle) {
     int e64 = is_arm64e([a.path stringByAppendingPathComponent:a.executable]);
     rl_log(@"[APPS] entering %@ (%@, pid %d, %s)", a.name, bundle, pid_of(bundle), e64 ? "arm64e" : "arm64");
     e->used = 1; gNow = e; e->bundle = CFBridgingRelease(CFRetain((__bridge CFTypeRef)[bundle copy])); static NSMutableArray *kept; if (!kept) kept = [NSMutableArray array]; [kept addObject:e->bundle];
-    e->set_target(a.executable, bundle, a.container, e64); *e->armed = 0;
+    e->set_target(a.executable, bundle, a.container, e64, pid_of(bundle)); *e->armed = 0;
     // The app stands still while its threads are looked at: a thread that ends in that time leaves freed memory behind, and
     // reading that is a kernel panic (three of them on 31 Dec 2026, in apps that had just been started).
     int pid = pid_of(bundle); if (!pid || (int)rl_c("kill", 2, (uint64_t)pid, (uint64_t)SIGSTOP)) { e->used = 0; e->bundle = nil; return T(@"The app could not be prepared, see the Log tab. Close it, open it again and try once more."); }
