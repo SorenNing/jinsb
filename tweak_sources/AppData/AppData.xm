@@ -40,6 +40,9 @@ static BOOL ADIsAppIcon(SBIcon *icon) {
 // 图标容器随桌面复用，内部图片视图可能被替换。
 static void ADSyncSwipe(SBIconView *view) {
     UIPanGestureRecognizer *swipe = view.adSwipeGestureRecognizer;
+    // layoutSubviews 高频调用：手势已挂好直接返回，不查偏好不查图标类型。
+    // 开关变化由 ADRefreshVisibleSwipes 全量同步处理。
+    if (swipe && swipe.view == view && swipe.enabled) return;
     if (!MLGMAppDataSettings.swipeUpEnabled || !ADIsAppIcon(view.icon)) {
         if (swipe.view) [view removeGestureRecognizer:swipe];
         return;
@@ -322,9 +325,14 @@ static BOOL ADOffloadInsteadOfUninstall(NSString *bid) {
 }
 - (void)layoutSubviews {
     %orig;
+    // 桌面滑动时 layout 高频触发：指示器没开启直接返回，零查偏好零扫子视图。
+    static const void *dotKey = &dotKey;
+    UIView *dot = objc_getAssociatedObject(self, dotKey);
+    if (![ADFeatureStore hasIndicatorWork]) {
+        if (dot) { [dot removeFromSuperview]; objc_setAssociatedObject(self, dotKey, nil, OBJC_ASSOCIATION_ASSIGN); }
+        return;
+    }
     // 运行指示器 + 真后台指示器：图标右下角小圆点
-    static const NSInteger dotTag = 0xAD01;
-    UIView *dot = [self viewWithTag:dotTag];
     NSString *bid = ADBundleIDOfIcon(self.icon);
     BOOL immortal = bid.length && [ADFeatureStore boolForKey:ADImmortalEnabled defaultValue:YES] &&
         (ADInSet(bid, ADImmortalLockedApps) || ADInSet(bid, ADImmortalForegroundApps));
@@ -335,18 +343,19 @@ static BOOL ADOffloadInsteadOfUninstall(NSString *bid) {
         id app = [[NSClassFromString(@"SBApplicationController") sharedInstance] applicationWithBundleIdentifier:bid];
         running = app && [[app processState] isRunning];
     }
-    if (!showImmortal && !running) { [dot removeFromSuperview]; return; }
+    if (!showImmortal && !running) {
+        if (dot) { [dot removeFromSuperview]; objc_setAssociatedObject(self, dotKey, nil, OBJC_ASSOCIATION_ASSIGN); }
+        return;
+    }
     if (!dot) {
         dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 8)];
-        dot.tag = dotTag;
         dot.layer.cornerRadius = 4;
         dot.userInteractionEnabled = NO;
         [self addSubview:dot];
+        objc_setAssociatedObject(self, dotKey, dot, OBJC_ASSOCIATION_ASSIGN);
         rl_when_app_gone(dot, @selector(removeFromSuperview), 0);
     }
-    NSString *hex = [ADFeatureStore stringForKey:RunningIndicatorColor];
-    dot.backgroundColor = showLock ? UIColor.systemOrangeColor
-        : (hex.length ? UIColor.systemGreenColor : UIColor.systemGreenColor);
+    dot.backgroundColor = showLock ? UIColor.systemOrangeColor : UIColor.systemGreenColor;
     dot.frame = CGRectMake(self.bounds.size.width - 14, self.bounds.size.height - 22, 8, 8);
 }
 %end
@@ -381,10 +390,11 @@ static BOOL ADOffloadInsteadOfUninstall(NSString *bid) {
 
 %hook SBHIconModel
 - (BOOL)isIconVisible:(id)icon {
-    if (ADInSet(ADBundleIDOfIcon(icon), ADHiddenApps)) return NO;
+    if ([ADFeatureStore hasHiddenApps] && ADInSet(ADBundleIDOfIcon(icon), ADHiddenApps)) return NO;
     return %orig;
 }
 - (id)visibleIconIdentifiers {
+    if (![ADFeatureStore hasHiddenApps]) return %orig;
     id ids = %orig;
     NSSet *hidden = [ADFeatureStore setForKey:ADHiddenApps];
     if (!hidden.count || ![ids isKindOfClass:NSSet.class]) return ids;
@@ -396,13 +406,14 @@ static BOOL ADOffloadInsteadOfUninstall(NSString *bid) {
 
 %hook SBIconController
 - (BOOL)isIconVisibleForBundleIdentifier:(NSString *)bid {
-    if (ADInSet(bid, ADHiddenApps)) return NO;
+    if ([ADFeatureStore hasHiddenApps] && ADInSet(bid, ADHiddenApps)) return NO;
     return %orig;
 }
 %end
 
 %hook SBApplication
 - (id)badgeValue {
+    if (![ADFeatureStore hasCustomBadges]) return %orig;
     NSString *bid = [self respondsToSelector:@selector(bundleIdentifier)] ? [self bundleIdentifier] : nil;
     id custom = bid.length ? [ADFeatureStore dictForKey:ADCustomBadges][bid] : nil;
     if ([custom isKindOfClass:NSNumber.class]) {

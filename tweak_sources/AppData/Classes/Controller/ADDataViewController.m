@@ -49,6 +49,7 @@ static UIImage *ADStoreButtonImage(void) {
 @property (nonatomic) BOOL inDetail;
 @property (nonatomic) BOOL switching;
 @property (nonatomic) BOOL closed;
+@property (nonatomic) NSTimeInterval presentedAt;
 
 @property (nonatomic, strong) ADAppData *appData;
 
@@ -145,6 +146,7 @@ static UIImage *ADStoreButtonImage(void) {
             ADVisiblePanel = controller;
             ADPanelWindow.rootViewController = controller;
             if (!controller.pad) controller.dockDismissed = [self dismissFloatingDockIfNeededWithCompletion:nil];
+            controller.presentedAt = NSDate.timeIntervalSinceReferenceDate;
             [controller.view layoutIfNeeded];
             // 单次呈现：遮罩淡入 + 面板 transform 上滑，动画期间不重建/不改 frame。
             controller.backdropView.alpha = 0;
@@ -312,6 +314,9 @@ static UIImage *ADStoreButtonImage(void) {
 }
 
 - (void)closePanel:(id)sender {
+    // 呈现后短时间内忽略遮罩关闭：打开面板的那次上滑触摸抬起/继续滑动
+    // 会穿透到遮罩，刚弹出就被关掉（闪一下）。
+    if (NSDate.timeIntervalSinceReferenceDate - self.presentedAt < 0.6) return;
     [self dismiss];
 }
 
@@ -369,7 +374,9 @@ static UIImage *ADStoreButtonImage(void) {
     backdrop.backgroundColor = [UIColor colorWithWhite:0 alpha:0.3];
     [backdrop addTarget:self action:@selector(closePanel:) forControlEvents:UIControlEventTouchUpInside];
     UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(closePanel:)];
-    swipe.direction = UISwipeGestureRecognizerDirectionDown | UISwipeGestureRecognizerDirectionUp;
+    // 只认下滑关闭：上滑打开面板的触摸还没结束时，继续上滑会被遮罩
+    // 识别成上滑关闭，面板刚弹出就消失（闪一下）。
+    swipe.direction = UISwipeGestureRecognizerDirectionDown;
     [backdrop addGestureRecognizer:swipe];
     self.backdropView = backdrop;
     [self.view addSubview:backdrop];

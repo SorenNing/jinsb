@@ -59,6 +59,11 @@ extern NSString *const ADFeatureListItems;
 
 /// 从 prefs 重新读全部已知键并刷新缓存。首次取数时会自动调用一次。
 + (void)reload;
+/// 热路径早退标志（原子读、零锁）：指示器/引擎无活时 layout/轮询直接跳过。
++ (BOOL)hasIndicatorWork;
++ (BOOL)hasEngineWork;
++ (BOOL)hasHiddenApps;
++ (BOOL)hasCustomBadges;
 
 #pragma mark 集合
 

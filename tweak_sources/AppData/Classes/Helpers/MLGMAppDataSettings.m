@@ -1,5 +1,6 @@
 #import "MLGMAppDataSettings.h"
 #import "Bridge.h"
+#import "ADFeatureStore.h"
 
 static BOOL ADSwipeEnabled;
 static BOOL ADMenuEnabled;
@@ -73,6 +74,7 @@ NSString *ADLocalizedString(NSString *key) {
     ADMenuEnabled = rl_pref_bool("AppData", "ForceTouchMenuEnabled");
     __block ADAppearanceStyle style = self.appearanceStyle;
     rl_pref_changed("AppData", ^{
+        [ADFeatureStore reload];
         ADRefreshLanguageCache();
         BOOL newSwipe = rl_pref_bool("AppData", "SwipeUpEnabled");
         ADMenuEnabled = rl_pref_bool("AppData", "ForceTouchMenuEnabled");

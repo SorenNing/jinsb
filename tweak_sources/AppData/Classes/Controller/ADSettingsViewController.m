@@ -213,6 +213,16 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
     self.tableView.separatorColor = ADAppearance.sharedInstance.tableSeparatorColor;
     self.tableView.separatorInset = UIEdgeInsetsMake(0, 20, 0, 20);
     self.tableView.showsVerticalScrollIndicator = NO;
+    // 去掉 iOS 26 滚动边缘模糊：标题区到列表顶部那层半透明模糊带就是它，
+    // 导航栏透明外观管不到。标题区与列表同玻璃、无分界。
+    for (NSString *key in @[@"topEdgeEffect", @"bottomEdgeEffect"]) {
+        SEL sel = NSSelectorFromString(key);
+        if ([self.tableView respondsToSelector:sel]) {
+            id effect = [self.tableView performSelector:sel];
+            if ([effect respondsToSelector:@selector(setHidden:)])
+                [effect setHidden:YES];
+        }
+    }
     self.tableView.sectionFooterHeight = 6;
     self.tableView.estimatedSectionFooterHeight = 6;
     self.tableView.dataSource = self;

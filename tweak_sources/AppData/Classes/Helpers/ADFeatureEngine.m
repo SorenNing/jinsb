@@ -70,7 +70,9 @@ static UIView *ADToastView;
 }
 
 + (void)refresh {
-    [ADFeatureStore reload];
+    // 前台切换高频触发：不要全量重读偏好（27 个 rl_pref 跨桥），
+    // 配置变化走 rl_pref_changed 回调 reload，这里只跑一轮 tick。
+    if (![ADFeatureStore hasEngineWork]) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         [ADFeatureEngine tick];
     });
@@ -95,6 +97,7 @@ static UIView *ADToastView;
 #pragma mark - 轮询主流程
 
 + (void)tick {
+    if (![ADFeatureStore hasEngineWork] && !ADAssertions.count) return; // 没开启功能不轮询干活
     @synchronized (self) {
         @try { [self maintainImmortalAssertions]; } @catch (id e) {}
         NSString *front = nil;

@@ -101,6 +101,24 @@ static NSMutableDictionary<NSString *, NSNumber *> *ADBools;
 static NSMutableDictionary<NSString *, NSString *> *ADStrings;
 static NSMutableDictionary<NSString *, NSArray<NSString *> *> *ADArrays;
 static _Atomic BOOL ADLoadedFlag;
+static _Atomic BOOL ADIndicatorWorkFlag;
+static _Atomic BOOL ADEngineWorkFlag;
+static _Atomic BOOL ADHiddenAppsFlag;
+static _Atomic BOOL ADCustomBadgesFlag;
+
+// 调用前必须已持有锁。没开启的功能不让热路径/轮询干活。
+static void ADUpdateWorkFlagsLocked(void) {
+    BOOL immortalOn = ADBools[ADImmortalEnabled] ? ADBools[ADImmortalEnabled].boolValue : YES;
+    BOOL indicatorOn = ADBools[ADImmortalIndicatorEnabled] ? ADBools[ADImmortalIndicatorEnabled].boolValue : YES;
+    BOOL runningOn = ADBools[RunningIndicatorEnabled] ? ADBools[RunningIndicatorEnabled].boolValue : NO;
+    BOOL immortalApps = ADSets[ADImmortalLockedApps].count || ADSets[ADImmortalForegroundApps].count;
+    ADIndicatorWorkFlag = runningOn || (immortalOn && indicatorOn && immortalApps);
+    ADEngineWorkFlag = (immortalOn && immortalApps) ||
+        ADSets[ADKeepAwakeApps].count || ADSets[ADMutedLaunchApps].count ||
+        ADSets[ADAutoClearCacheApps].count || ADDicts[ADAppBrightness].count;
+    ADHiddenAppsFlag = ADSets[ADHiddenApps].count > 0;
+    ADCustomBadgesFlag = ADDicts[ADCustomBadges].count > 0;
+}
 
 static NSSet<NSString *> *ADValidatedSet(id raw) {
     NSMutableSet<NSString *> *valid = [NSMutableSet set];
@@ -181,6 +199,7 @@ static BOOL ADIsPlistValue(id value) {
     ADStrings = strings;
     ADArrays = arrays;
     ADLoadedFlag = YES;
+    ADUpdateWorkFlagsLocked();
 }
 
 // 调用前必须已持有 @synchronized(self)。
@@ -192,6 +211,26 @@ static BOOL ADIsPlistValue(id value) {
     @synchronized (self) {
         [self reloadLocked];
     }
+}
+
++ (BOOL)hasIndicatorWork {
+    if (!ADLoadedFlag) [self reload];
+    return ADIndicatorWorkFlag;
+}
+
++ (BOOL)hasEngineWork {
+    if (!ADLoadedFlag) [self reload];
+    return ADEngineWorkFlag;
+}
+
++ (BOOL)hasHiddenApps {
+    if (!ADLoadedFlag) [self reload];
+    return ADHiddenAppsFlag;
+}
+
++ (BOOL)hasCustomBadges {
+    if (!ADLoadedFlag) [self reload];
+    return ADCustomBadgesFlag;
 }
 
 #pragma mark - 集合
@@ -217,7 +256,7 @@ static BOOL ADIsPlistValue(id value) {
         if (enabled) [set addObject:bundleID];
         else [set removeObject:bundleID];
         ADSets[key] = [set copy];
-        prefs_store(@"AppData", key,
+        ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key,
                     set.count ? [set.allObjects sortedArrayUsingSelector:@selector(compare:)] : nil);
     }
 }
@@ -238,7 +277,7 @@ static BOOL ADIsPlistValue(id value) {
     @synchronized (self) {
         [self ensureLoadedLocked];
         ADBools[key] = @(value);
-        prefs_store(@"AppData", key, @(value));
+        ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key, @(value));
     }
 }
 
@@ -256,7 +295,7 @@ static BOOL ADIsPlistValue(id value) {
         [self ensureLoadedLocked];
         if (value) ADStrings[key] = [value copy];
         else [ADStrings removeObjectForKey:key];
-        prefs_store(@"AppData", key, value);
+        ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key, value);
     }
 }
 
@@ -275,10 +314,10 @@ static BOOL ADIsPlistValue(id value) {
         if (array) {
             NSArray<NSString *> *valid = ADValidatedStringArray(array);
             ADArrays[key] = valid;
-            prefs_store(@"AppData", key, valid);
+            ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key, valid);
         } else {
             [ADArrays removeObjectForKey:key];
-            prefs_store(@"AppData", key, nil);
+            ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key, nil);
         }
     }
 }
@@ -298,11 +337,12 @@ static BOOL ADIsPlistValue(id value) {
     if (value && !ADIsPlistValue(value)) return;
     @synchronized (self) {
         [self ensureLoadedLocked];
+        if ([ADDicts[key][bundleID] isEqual:value]) return; // 角标等热路径：没变不写盘
         NSMutableDictionary *dict = [ADDicts[key] mutableCopy] ?: [NSMutableDictionary dictionary];
         if (value) dict[bundleID] = value;
         else [dict removeObjectForKey:bundleID];
         ADDicts[key] = [dict copy];
-        prefs_store(@"AppData", key, dict.count ? dict : nil);
+        ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key, dict.count ? dict : nil);
     }
 }
 
