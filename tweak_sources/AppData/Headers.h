@@ -64,6 +64,7 @@
 @property (nonatomic, retain) SBFolderIcon * folderIcon;
 - (void)dismissContextMenuWithCompletion:(void (^)(void))completion;
 - (void)_updateLabel;
+- (void)_handleTap;
 - (void)_updateLabelAnimated:(BOOL)animated;
 @end
 
@@ -123,3 +124,12 @@
 @end
 
 #endif /* Headers_h */
+
+@interface SpringBoard : UIApplication
+- (id)_accessibilityFrontMostApplication;
+@end
+
+@protocol ADLAContext <NSObject>
+- (BOOL)canEvaluatePolicy:(long long)policy error:(NSError **)error;
+- (void)evaluatePolicy:(long long)policy localizedReason:(NSString *)reason reply:(void (^)(BOOL success, NSError *error))reply;
+@end

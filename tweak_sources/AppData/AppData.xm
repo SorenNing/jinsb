@@ -272,7 +272,7 @@ static BOOL ADRequireAuth(NSString *bid, dispatch_block_t retry) {
     if ([ADAuthPassed containsObject:bid]) { [ADAuthPassed removeObject:bid]; return NO; }
     Class ctxClass = NSClassFromString(@"LAContext");
     if (!ctxClass) return NO;
-    id ctx = [[ctxClass alloc] init];
+    id<ADLAContext> ctx = [[ctxClass alloc] init];
     SEL canSel = @selector(canEvaluatePolicy:error:);
     SEL evalSel = @selector(evaluatePolicy:localizedReason:reply:);
     if (![ctx respondsToSelector:canSel] || ![ctx respondsToSelector:evalSel]) return NO;
@@ -435,8 +435,8 @@ static BOOL ADOffloadInsteadOfUninstall(NSString *bid) {
 - (void)didSelectContainer:(id)container modifierFlags:(long long)flags {
     NSString *bid = nil;
     @try {
-        id layout = [container respondsToSelector:@selector(appLayout)] ? [container appLayout] : nil;
-        id roles = [layout respondsToSelector:@selector(rolesToLayoutItemsMap)] ? [layout rolesToLayoutItemsMap] : nil;
+        id layout = [container respondsToSelector:@selector(appLayout)] ? [container performSelector:@selector(appLayout)] : nil;
+        id roles = [layout respondsToSelector:@selector(rolesToLayoutItemsMap)] ? [layout performSelector:@selector(rolesToLayoutItemsMap)] : nil;
         for (id item in [roles allValues]) {
             if ([item respondsToSelector:@selector(bundleIdentifier)]) { bid = [item bundleIdentifier]; break; }
         }
