@@ -27,8 +27,9 @@
 - (BOOL)canHandleVersionRequestFromList:(ADVersionListView *)list;
 
 - (void)dismiss;
-/// 功能设置等全屏子页呈现时隐藏主面板，避免双层面板叠着；子页关闭后恢复。
-- (void)setPanelHidden:(BOOL)hidden;
+/// 功能设置内嵌在主面板玻璃容器内呈现（替换面板内容，标题+右上角❌在导航栏），
+/// 不隐藏主面板、不另起全屏页；点❌回到主面板内容。
+- (void)showEmbeddedSettings:(UIViewController *)settings;
 + (void)refreshAppearance;
 
 + (BOOL)dismissFloatingDockIfNeededWithCompletion:(void(^)())completion;

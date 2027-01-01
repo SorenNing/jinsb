@@ -367,14 +367,8 @@
         } else if (indexPath.row == 2) {
             ADSettingsViewController *settings = [[ADSettingsViewController alloc]
                 initWithBundleID:self.appData.bundleIdentifier appName:self.appData.name];
-            UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settings];
-            // 单层呈现：全屏透明 + 隐藏底下主面板，不再双层灰面板叠着。
-            nav.modalPresentationStyle = UIModalPresentationOverFullScreen;
-            nav.view.backgroundColor = UIColor.clearColor;
-            __weak ADDataViewController *panel = self.dataViewController;
-            settings.onClose = ^{ [panel setPanelHidden:NO]; };
-            [panel setPanelHidden:YES];
-            [self.dataViewController presentViewController:nav animated:YES completion:nil];
+            // 内嵌主面板呈现：保留外层玻璃面板，列表直接放玻璃上，无内层灰卡。
+            [self.dataViewController showEmbeddedSettings:settings];
         }
     } else if ([self isContainersSection:indexPath.section] || [self isAppGroupsSection:indexPath.section]) {
         [ADHelper openDirectoryAtURL:[self directoryURLForIndexPath:indexPath] fromController:self.dataViewController];

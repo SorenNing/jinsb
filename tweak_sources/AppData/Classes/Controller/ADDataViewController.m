@@ -15,6 +15,7 @@
 #import "Classes/Helpers/ADIconManager.h"
 #import "Classes/Helpers/ADIconStore.h"
 #import "Classes/Helpers/ADCustomization.h"
+#import "Classes/Controller/ADSettingsViewController.h"
 
 static const CGFloat ADHeaderHeight = 96;
 static UIWindow *ADPanelWindow;
@@ -38,6 +39,8 @@ static UIImage *ADStoreButtonImage(void) {
 
 @property (nonatomic, strong) UIView *panelView;
 @property (nonatomic, strong) UIControl *backdropView;
+@property (nonatomic, weak) UIView *containerView;
+@property (nonatomic, strong) UINavigationController *embeddedSettingsNav;
 @property (nonatomic) CGRect layoutBounds;
 @property (nonatomic) CGRect tableFrame;
 @property (nonatomic) BOOL pad;
@@ -194,7 +197,8 @@ static UIImage *ADStoreButtonImage(void) {
 }
 
 - (BOOL)accessibilityPerformEscape {
-    if (self.inDetail) [self switchTableViews];
+    if (self.embeddedSettingsNav) [self hideEmbeddedSettings];
+    else if (self.inDetail) [self switchTableViews];
     else [self dismiss];
     return YES;
 }
@@ -206,6 +210,10 @@ static UIImage *ADStoreButtonImage(void) {
 - (void)dismiss {
     if (self.closed || !self.viewIfLoaded.window) return;
     self.closed = YES;
+    [self.embeddedSettingsNav willMoveToParentViewController:nil];
+    [self.embeddedSettingsNav.view removeFromSuperview];
+    [self.embeddedSettingsNav removeFromParentViewController];
+    self.embeddedSettingsNav = nil;
     self.iconRequest++;
     self.iconBusy = NO;
     self.iconResultPending = NO;
@@ -232,9 +240,45 @@ static UIImage *ADStoreButtonImage(void) {
     ADPanelPresenting = NO;
 }
 
-- (void)setPanelHidden:(BOOL)hidden {
-    self.panelView.hidden = hidden;
-    self.backdropView.hidden = hidden;
+#pragma mark - 功能设置（内嵌主面板）
+
+// 功能设置在主面板玻璃容器内呈现：外层面板与遮罩保持不动、不隐藏，
+// 设置页（标题+右上角❌走导航栏）替换面板内容，列表直接放在玻璃上，
+// 不另起全屏页盖住主面板，也没有内层灰色卡片。
+- (void)showEmbeddedSettings:(UIViewController *)settings {
+    if (self.closed || self.embeddedSettingsNav || !self.containerView) return;
+    if ([settings isKindOfClass:ADGlassTableViewController.class]) {
+        ADGlassTableViewController *glassSettings = (ADGlassTableViewController *)settings;
+        glassSettings.embeddedInPanel = YES;
+        __weak typeof(self) weakSelf = self;
+        glassSettings.onClose = ^{ [weakSelf hideEmbeddedSettings]; };
+    }
+    UINavigationController *nav = [[UINavigationController alloc]
+                                   initWithRootViewController:settings];
+    nav.view.backgroundColor = UIColor.clearColor;
+    self.embeddedSettingsNav = nav;
+    [self addChildViewController:nav];
+    nav.view.frame = self.panelView.bounds;
+    nav.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    nav.view.alpha = 0;
+    [self.containerView addSubview:nav.view];
+    [nav didMoveToParentViewController:self];
+    [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.22
+                     animations:^{ nav.view.alpha = 1; }];
+}
+
+// 点❌退出功能设置，回到主面板内容；主面板本身从未隐藏。
+- (void)hideEmbeddedSettings {
+    UINavigationController *nav = self.embeddedSettingsNav;
+    if (!nav) return;
+    self.embeddedSettingsNav = nil;
+    [nav willMoveToParentViewController:nil];
+    [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.18
+                     animations:^{ nav.view.alpha = 0; }
+                     completion:^(BOOL finished) {
+        [nav.view removeFromSuperview];
+        [nav removeFromParentViewController];
+    }];
 }
 
 - (void)closePanel:(id)sender {
@@ -303,6 +347,7 @@ static UIImage *ADStoreButtonImage(void) {
     [self.view addSubview:self.panelView];
     [self layoutPanel];
     UIView *containerView = [ADAppearance.sharedInstance installPanelInView:self.panelView];
+    self.containerView = containerView;
     [self addHeaderToContainer:containerView];
     [self addTablesToContainer:containerView];
     [self updateShadow];
@@ -460,6 +505,7 @@ static UIImage *ADStoreButtonImage(void) {
         UIView *visible = self.inDetail ? (self.versionListView ?: (UIView *)self.moreTableView) : self.tableView;
         visible.frame = self.tableFrame;
     }
+    self.embeddedSettingsNav.view.frame = self.panelView.bounds;
     [self updateShadow];
 }
 

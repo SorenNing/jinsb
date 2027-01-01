@@ -429,13 +429,15 @@ NSString *const ADRedirectBlockSafari = @"blockSafari";
     controller.onChange = ^{
         [weakSelf reloadRowAtIndexPath:indexPath];
     };
+    if ([host isKindOfClass:ADGlassTableViewController.class]) {
+        controller.embeddedInPanel = ((ADGlassTableViewController *)host).embeddedInPanel;
+    }
     if (host.navigationController) {
         [host.navigationController pushViewController:controller animated:YES];
     } else {
         UINavigationController *nav = [[UINavigationController alloc]
                                        initWithRootViewController:controller];
-        nav.modalPresentationStyle = UIModalPresentationOverFullScreen;
-        nav.view.backgroundColor = UIColor.clearColor;
+        nav.modalPresentationStyle = UIModalPresentationPageSheet;
         [host presentViewController:nav animated:YES completion:nil];
     }
 }

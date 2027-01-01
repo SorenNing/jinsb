@@ -94,19 +94,26 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
     // 透明底：玻璃直接透出桌面，与主面板一致；旧版黑底+PageSheet 灰底叠成整页灰。
     self.view.backgroundColor = UIColor.clearColor;
 
-    self.panelView = [UIView new];
-    self.panelView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:self.panelView];
-    [NSLayoutConstraint activateConstraints:@[
-        [self.panelView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:5],
-        [self.panelView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:5],
-        [self.panelView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-5],
-        [self.panelView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-5],
-    ]];
+    if (self.embeddedInPanel) {
+        // 内嵌主面板：外层玻璃面板就是唯一一层，不再自建面板/玻璃，
+        // 列表直接铺在外层玻璃上（标题与右上角❌走导航栏）。
+        self.panelContentView = self.view;
+    } else {
+        self.panelView = [UIView new];
+        self.panelView.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.view addSubview:self.panelView];
+        [NSLayoutConstraint activateConstraints:@[
+            [self.panelView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:5],
+            [self.panelView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:5],
+            [self.panelView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-5],
+            [self.panelView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-5],
+        ]];
+        self.panelContentView = [ADAppearance.sharedInstance installPanelInView:self.panelView];
+    }
 
-    self.panelContentView = [ADAppearance.sharedInstance installPanelInView:self.panelView];
-
-    self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleGrouped];
+    // 普通列表而非分组：分组样式会给每组套一层灰色圆角卡片（双层观感），
+    // 这里只要透明列表直接放在玻璃上。
+    self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
     self.tableView.backgroundColor = UIColor.clearColor;
     self.tableView.separatorColor = ADAppearance.sharedInstance.tableSeparatorColor;
@@ -179,6 +186,9 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
 - (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
     if ([view isKindOfClass:UITableViewHeaderFooterView.class]) {
         UITableViewHeaderFooterView *header = (UITableViewHeaderFooterView *)view;
+        header.contentView.backgroundColor = UIColor.clearColor;
+        if (!header.backgroundView) header.backgroundView = [UIView new];
+        header.backgroundView.backgroundColor = UIColor.clearColor;
         header.textLabel.textColor = ADAppearance.sharedInstance.tableHeaderTextColor;
         header.textLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     }
@@ -225,13 +235,16 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
 }
 
 - (void)ad_pushViewController:(UIViewController *)viewController {
+    // 子页跟随内嵌模式，继续在主面板同一容器里切换，不另起一页盖住主面板。
+    if ([viewController isKindOfClass:ADGlassTableViewController.class]) {
+        ((ADGlassTableViewController *)viewController).embeddedInPanel = self.embeddedInPanel;
+    }
     if (self.navigationController) {
         [self.navigationController pushViewController:viewController animated:YES];
     } else {
         UINavigationController *nav = [[UINavigationController alloc]
                                        initWithRootViewController:viewController];
-        nav.modalPresentationStyle = UIModalPresentationOverFullScreen;
-        nav.view.backgroundColor = UIColor.clearColor;
+        nav.modalPresentationStyle = UIModalPresentationPageSheet;
         [self presentViewController:nav animated:YES completion:nil];
     }
 }
@@ -240,6 +253,9 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
     UINavigationController *nav = self.navigationController;
     if (nav && nav.viewControllers.firstObject != self) {
         [nav popViewControllerAnimated:YES];
+    } else if (self.embeddedInPanel && self.onClose) {
+        // 内嵌主面板：❌只退出功能设置、回到主面板内容，不隐藏/不关闭主面板。
+        self.onClose();
     } else if (nav && nav.presentingViewController) {
         void (^onClose)(void) = self.onClose;
         [nav dismissViewControllerAnimated:YES completion:^{ if (onClose) onClose(); }];
