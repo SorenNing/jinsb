@@ -479,14 +479,17 @@ typedef NS_ENUM(NSUInteger, POHandlePanIntent) {
 
 -(void)viewDidLayoutSubviews{
     [super viewDidLayoutSubviews];
-    cachedHandleLayoutMode = self.handle.layoutMode;
-    cachedInteractionModeValid = NO;
-
     if (layingOutPanel) return;
+    // 拖动时布局每帧触发：尺寸没变就不远程读把手模式、不失效交互缓存，
+    // 面板没打开也不跑容器几何核对（里面全是远程属性读）。
     if (!CGSizeEqualToSize(lastLaidOutSize, self.view.bounds.size)) {
+        cachedInteractionModeValid = NO;
         [self applyLayoutPreservingHandlePosition:YES];
+        cachedHandleLayoutMode = self.handle.layoutMode;
     }
-    [self reconcilePresentedContainerGeometry];
+    if (panelState == POPanelStateOpen) {
+        [self reconcilePresentedContainerGeometry];
+    }
 }
 
 -(void)viewSafeAreaInsetsDidChange{

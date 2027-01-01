@@ -353,12 +353,32 @@ static void POScheduleOrientationChecks(BOOL checkNextTurn = NO) {
     }
 }
 
+// FBScene 场景更新在转场/键盘/面板期间每秒可达几十次，hook 里同步跑完整
+// 方向核对（十几次跨进程读）会堵死桌面主线程导致注销。方向没变直接跳过，
+// 变了也延后到 hook 返回后合并执行一次。
+static id POSceneUpdatePendingScene;
+static UIInterfaceOrientation POSceneUpdatePendingOrientation;
+static BOOL POSceneUpdateScheduled;
+
 static void POHandleSceneSettingsUpdate(id scene, id settings) {
     if (POScreenBlanked || (POSplitSessionController.sharedInstance.isActive &&
         [ContextHostManager.sharedInstance isActiveHostedScene:scene])) return;
     UIInterfaceOrientation orientation = POInterfaceOrientationFromSettings(settings);
     if (POIsConcreteInterfaceOrientation(orientation)) {
-        POReconcileCommittedInterfaceOrientation(0, NO, scene, orientation);
+        PODirectionState *state = PODirectionStateOwner();
+        if (state.visibility == POLandscapeVisibilityVisible &&
+            state.committedOrientation == orientation &&
+            window && window.pullOverInterfaceOrientation == orientation) return;
+        POSceneUpdatePendingScene = scene;
+        POSceneUpdatePendingOrientation = orientation;
+        if (POSceneUpdateScheduled) return;
+        POSceneUpdateScheduled = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            POSceneUpdateScheduled = NO;
+            if (POScreenBlanked || ![POApplicationHelper isEnabled]) return;
+            POReconcileCommittedInterfaceOrientation(0, NO, POSceneUpdatePendingScene,
+                                                    POSceneUpdatePendingOrientation);
+        });
         return;
     }
     PODirectionState *state = PODirectionStateOwner();
@@ -376,8 +396,8 @@ static void PORecordSystemRotationCandidate(UIInterfaceOrientation orientation,
     PORecordPendingAnimationDuration(effectiveDuration);
 }
 
-static void POReconcileCommittedInterfaceOrientation(NSTimeInterval duration, BOOL applyOrdinarySettings,
-                                                     id updatedScene, UIInterfaceOrientation update) {
+static void POReconcileImpl(NSTimeInterval duration, BOOL applyOrdinarySettings,
+                            id updatedScene, UIInterfaceOrientation update) {
     if (!rl_on_tweak_thread()) {
         dispatch_async(dispatch_get_main_queue(), ^{
             POReconcileCommittedInterfaceOrientation(duration, applyOrdinarySettings, updatedScene, update);
@@ -466,6 +486,35 @@ static void POReconcileCommittedInterfaceOrientation(NSTimeInterval duration, BO
     }
 }
 
+// 核对中改窗口会再触发场景更新/布局回调，嵌套核对只记一笔，结束后补跑一次，
+// 不让调用栈无限叠加堵死桌面。
+static BOOL POReconciling;
+static BOOL POReconcilePending;
+
+static void POReconcileCommittedInterfaceOrientation(NSTimeInterval duration, BOOL applyOrdinarySettings,
+                                                     id updatedScene, UIInterfaceOrientation update) {
+    if (!rl_on_tweak_thread()) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            POReconcileCommittedInterfaceOrientation(duration, applyOrdinarySettings, updatedScene, update);
+        });
+        return;
+    }
+    if (POReconciling) {
+        POReconcilePending = YES;
+        return;
+    }
+    POReconciling = YES;
+    @try {
+        POReconcileImpl(duration, applyOrdinarySettings, updatedScene, update);
+    } @finally {
+        POReconciling = NO;
+    }
+    if (POReconcilePending) {
+        POReconcilePending = NO;
+        POReconcileCommittedInterfaceOrientation(0, NO, nil, UIInterfaceOrientationUnknown);
+    }
+}
+
 static BOOL POSettingsApplyScheduled;
 static void POStartDeviceOrientationPolling(void);
 
@@ -496,6 +545,24 @@ static void POStartDeviceOrientationPolling(void) {
     if (!window) window = [POXWindow sharedWindow];
     [window observeForegroundLayoutChanges:^{
         if (POScreenBlanked || ![POApplicationHelper isEnabled]) return;
+        // 前台布局变化在动画/滑动时高频触发，核对节流到最多 10 次/秒（带尾随）。
+        static CFTimeInterval lastLayoutReconcile;
+        static BOOL layoutReconcileScheduled;
+        CFTimeInterval now = CACurrentMediaTime();
+        if (now - lastLayoutReconcile < 0.1) {
+            if (!layoutReconcileScheduled) {
+                layoutReconcileScheduled = YES;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    layoutReconcileScheduled = NO;
+                    lastLayoutReconcile = CACurrentMediaTime();
+                    if (POScreenBlanked || ![POApplicationHelper isEnabled]) return;
+                    POReconcileCommittedInterfaceOrientation(0, NO);
+                });
+            }
+            return;
+        }
+        lastLayoutReconcile = now;
         POReconcileCommittedInterfaceOrientation(0, NO);
         if (UIInterfaceOrientationIsLandscape(PODirectionStateOwner().committedOrientation)) {
             POScheduleOrientationChecks();
@@ -503,7 +570,7 @@ static void POStartDeviceOrientationPolling(void) {
     }];
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, rl_tweak_queue());
     if (!timer) return;
-    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), 500 * NSEC_PER_MSEC, 100 * NSEC_PER_MSEC);
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), 1000 * NSEC_PER_MSEC, 200 * NSEC_PER_MSEC);
     NSUInteger timerGeneration = ++POOrientationPollGeneration;
     dispatch_source_set_event_handler(timer, ^{
         if (timerGeneration != POOrientationPollGeneration || POScreenBlanked || ![POApplicationHelper isEnabled]) return;
@@ -511,9 +578,12 @@ static void POStartDeviceOrientationPolling(void) {
             NSInteger orientation = (NSInteger)UIDevice.currentDevice.orientation;
             if (orientation == POLastDeviceOrientation) {
                 PODirectionState *state = PODirectionStateOwner();
+                static CFTimeInterval lastHomeReconcile;
                 if (state.deviceForm == PODeviceFormPhoneFixedSpringBoard &&
                     UIInterfaceOrientationIsLandscape(state.committedOrientation) &&
+                    CACurrentMediaTime() - lastHomeReconcile > 2.0 &&
                     [POApplicationHelper isHomeScreenActive]) {
+                    lastHomeReconcile = CACurrentMediaTime();
                     POReconcileCommittedInterfaceOrientation(0, NO);
                 }
                 return;

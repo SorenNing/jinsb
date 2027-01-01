@@ -247,15 +247,17 @@ static id POSharedObjectForClass(Class cls) {
 }
 
 + (BOOL)isHomeScreenActive {
-    static Class workspaceClass;
-    SEL shared = NSSelectorFromString(@"sharedInstance");
-    SEL active = NSSelectorFromString(@"isSpringBoardActive");
-    Class cls = workspaceClass ?: NSClassFromString(@"SBMainWorkspace");
-    if (!workspaceClass && ![cls respondsToSelector:shared]) return NO;
-    id workspace = ((id (*)(id, SEL))objc_msgSend)(cls, shared);
-    if (!workspaceClass) {
-        if (![workspace respondsToSelector:active]) return NO;
-        workspaceClass = cls;
+    // 核对热路径：workspace 单例只取一次缓存，之后每次只剩一次跨进程读。
+    static id workspace;
+    static SEL active;
+    if (!workspace) {
+        Class cls = NSClassFromString(@"SBMainWorkspace");
+        SEL shared = NSSelectorFromString(@"sharedInstance");
+        active = NSSelectorFromString(@"isSpringBoardActive");
+        if (![cls respondsToSelector:shared]) return NO;
+        id candidate = ((id (*)(id, SEL))objc_msgSend)(cls, shared);
+        if (![candidate respondsToSelector:active]) return NO;
+        workspace = candidate;
     }
     return ((BOOL (*)(id, SEL))objc_msgSend)(workspace, active);
 }
