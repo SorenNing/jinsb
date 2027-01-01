@@ -16,6 +16,12 @@
 #import "Classes/Helpers/MLGMAppDataSettings.h"
 
 #import <zlib.h>
+
+// 外观键 kAppearance 与 jinsb 插件页共用（Prefs.m schema: Dark/Light/Automatic），
+// 写要用 prefs_set 才会触发 rl_pref_changed -> 面板 refreshAppearance；
+// prefs_store 只存不通知，调了面板不刷新。
+extern void prefs_set(NSString *, NSString *, id);
+extern id rl_pref(const char *, const char *);
 // 最小 zip 解压（stored + deflate），供主题导入用，不依赖外部库。
 static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) {
     NSData *data = [NSData dataWithContentsOfFile:zipPath];
@@ -393,7 +399,7 @@ typedef NS_ENUM(NSInteger, ADSettingsSectionKind) {
             @{@"title": @"主题管理", @"subtitle": @"应用整套自定义图标主题", @"action": @"themes"},
             @{@"title": @"图标布局", @"subtitle": @"拖动调整操作栏与功能列表顺序", @"action": @"layout"},
             @{@"title": @"语言", @"subtitle": @"界面语言", @"action": @"language"},
-            @{@"title": @"外观", @"subtitle": @"跟随 AppData 面板的液态玻璃外观，在面板设置里调整", @"action": @"appearance"},
+            @{@"title": @"外观", @"subtitle": @"深色 / 浅色 / 跟随系统", @"action": @"appearance"},
             @{@"title": @"Choicy 配置", @"subtitle": @"打开 Choicy 的插件注入配置（需已安装）", @"action": @"choicy"},
         ];
     }
@@ -485,9 +491,8 @@ typedef NS_ENUM(NSInteger, ADSettingsSectionKind) {
                 cell.detailTextLabel.text = [NSString stringWithFormat:@"当前：%@",
                                              [self languageDisplayName]];
             } else if ([action isEqualToString:@"appearance"]) {
-                cell.detailTextLabel.text = item[@"subtitle"];
-                cell.selectionStyle = UITableViewCellSelectionStyleNone;
-                return cell;
+                cell.detailTextLabel.text = [NSString stringWithFormat:@"当前：%@",
+                                             [self appearanceDisplayName]];
             } else {
                 cell.detailTextLabel.text = item[@"subtitle"];
             }
@@ -508,6 +513,14 @@ typedef NS_ENUM(NSInteger, ADSettingsSectionKind) {
     NSDictionary *item = self.globalItems[sender.tag];
     [ADFeatureStore setBool:sender.isOn forKey:item[@"key"]];
     [ADFeatureEngine refresh];
+}
+
+- (NSString *)appearanceDisplayName {
+    switch ([MLGMAppDataSettings appearanceStyle]) {
+        case ADAppearanceStyleLight: return @"浅色";
+        case ADAppearanceStyleAutomatic: return @"跟随系统";
+        default: return @"深色";
+    }
 }
 
 - (NSString *)languageDisplayName {
@@ -541,6 +554,8 @@ typedef NS_ENUM(NSInteger, ADSettingsSectionKind) {
         [self ad_pushViewController:[ADIconLayoutSettingsViewController new]];
     } else if ([action isEqualToString:@"language"]) {
         [self chooseLanguageFromCell:[tableView cellForRowAtIndexPath:indexPath]];
+    } else if ([action isEqualToString:@"appearance"]) {
+        [self chooseAppearanceFromCell:[tableView cellForRowAtIndexPath:indexPath]];
     } else if ([action isEqualToString:@"choicy"]) {
         NSURL *url = [NSURL URLWithString:@"prefs:root=Choicy"];
         if ([[UIApplication sharedApplication] canOpenURL:url]) {
@@ -549,6 +564,36 @@ typedef NS_ENUM(NSInteger, ADSettingsSectionKind) {
             [self ad_showMessage:@"未检测到 Choicy，装好后可从这里打开它的配置。" title:@"Choicy 配置"];
         }
     }
+}
+
+- (void)chooseAppearanceFromCell:(UITableViewCell *)cell {
+    NSString *current = rl_pref("AppData", "kAppearance");
+    if (![current isKindOfClass:NSString.class]) current = @"Dark";
+    NSArray *options = @[
+        @{@"title": @"深色", @"value": @"Dark"},
+        @{@"title": @"浅色", @"value": @"Light"},
+        @{@"title": @"跟随系统", @"value": @"Automatic"},
+    ];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"外观"
+        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    for (NSDictionary *option in options) {
+        NSString *title = [option[@"value"] isEqualToString:current]
+            ? [NSString stringWithFormat:@"✓ %@", option[@"title"]] : option[@"title"];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) {
+                // prefs_set 触发 rl_pref_changed，面板走 refreshAppearance；
+                // 本页的 override 是 viewDidLoad 时定的，立即同步一次不等回调。
+                prefs_set(@"AppData", @"kAppearance", option[@"value"]);
+                weakSelf.overrideUserInterfaceStyle =
+                    ADAppearance.sharedInstance.panelInterfaceStyle;
+                [weakSelf.tableView reloadData];
+            }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = cell ?: self.view;
+    sheet.popoverPresentationController.sourceRect = cell ? cell.bounds : self.view.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)chooseLanguageFromCell:(UITableViewCell *)cell {
