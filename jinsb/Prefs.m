@@ -148,6 +148,18 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
             appList(@"favorites", @"补充应用（原 Dock 不够时补齐）", YES),
             NOTE(@"iPad 悬浮 Dock：左边是原 Dock 的应用（不够用补充应用补齐到图标数量），分割线右边是最近用过的应用。默认关闭，打开上面的开关后重新注入生效；设置改完立即生效。文件夹点开可看到里面的应用。"),
         ],
+        @"CleanDrawer": @[
+            appList(@"favorites", @"收藏应用（不选则用原 Dock 应用）", YES),
+            CH(@"launchMode", @"应用打开方式", @"全屏打开", @"全屏打开", @"悬浮分屏打开", @"ScreenCore 分屏打开", @"Myrtle 分屏打开", @"FloatingView 分屏打开", @"TrollOpen 分屏打开"),
+            SL(@"iconSize", @"抽屉图标大小", 56.5, 40, 64, 0.5),
+            SL(@"gridOffsetX", @"图标整体左右位置", 0, -100, 100, 1),
+            SW(@"showBadges", @"显示应用角标", NO),
+            SW(@"leftHandMode", @"左手模式", NO),
+            SW(@"bothSidesEnabled", @"双侧呼出", NO),
+            SL(@"drawerPosition", @"触发位置（图标跟随）", 0.50, 0.15, 0.85, 0.01),
+            SL(@"gestureHeightFraction", @"侧滑有效范围高度", 0.86, 0.20, 1.0, 0.01),
+            NOTE(@"侧边抽屉启动器（CleanDrawer）：从屏幕侧边向内滑呼出抽屉，拖到图标上松手打开，松在空白处或点背景关闭。默认关闭，打开上面的开关后重新注入生效；设置改完立即生效。「悬浮分屏打开」需同时开启悬浮分屏；ScreenCore/Myrtle/FloatingView/TrollOpen 是其他插件的接口，本环境没有时自动全屏打开。"),
+        ],
         @"PullOverX": @[
             poInfoRow(@"PullOver X", @"Simple floating windows for multitasking on iOS"),
             SW(@"enabled", @"Enable Floating Window", YES),

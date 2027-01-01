@@ -24,6 +24,8 @@ jobs:
           ls -lh jinsb/Tweaks/FPSNative/
           tools/add_tweak.sh tweak_sources/iPadDock iPadDock
           ls -lh jinsb/Tweaks/iPadDock/
+          tools/add_tweak.sh tweak_sources/CleanDrawer CleanDrawer
+          ls -lh jinsb/Tweaks/CleanDrawer/
       - name: Build
         run: |
           python3 tools/make_source.py source --inline jinsb/default_source.json || true

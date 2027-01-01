@@ -898,7 +898,7 @@ static UISegmentedControl *POAppDisplayControl(NSArray<NSString *> *options, NSS
         _tweak = [tweak copy];
         _pullOver = [tweak isEqualToString:@"PullOverX"];
         _sections = PrefSections(prefs_schema(tweak), _pullOver);
-        static NSDictionary *zhNames; if (!zhNames) zhNames = @{@"2nd": @"第二屏", @"Atria": @"桌面布局", @"Cylinder": @"翻页特效", @"Dock5": @"五图标底栏", @"DuoMirror": @"双屏镜像", @"MilkyWay": @"多窗口", @"NetHUD": @"网速显示", @"HighFPSNative": @"120Hz 强制", @"FPSNative": @"帧率显示", @"AppData": @"应用数据", @"PullOverX": @"悬浮分屏", @"iPadDock": @"iPad Dock", @"ClipLog": @"剪贴板记录", @"Themes": @"图标主题"};
+        static NSDictionary *zhNames; if (!zhNames) zhNames = @{@"2nd": @"第二屏", @"Atria": @"桌面布局", @"Cylinder": @"翻页特效", @"Dock5": @"五图标底栏", @"DuoMirror": @"双屏镜像", @"MilkyWay": @"多窗口", @"NetHUD": @"网速显示", @"HighFPSNative": @"120Hz 强制", @"FPSNative": @"帧率显示", @"AppData": @"应用数据", @"PullOverX": @"悬浮分屏", @"iPadDock": @"iPad Dock", @"CleanDrawer": @"侧边抽屉", @"ClipLog": @"剪贴板记录", @"Themes": @"图标主题"};
         self.title = zhNames[tweak] ?: tweak;
     }
     return self;
@@ -1085,7 +1085,7 @@ static NSString *number_text(double v, double step, BOOL percent) {
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     NSDictionary *package = ip.section ? _installed[ip.row] : nil; NSString *name = package ? package[@"id"] : _names[ip.row]; BOOL settings = prefs_schema(name).count > 0;
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
-    static NSDictionary *zhNames; if (!zhNames) zhNames = @{@"2nd": @"第二屏", @"Atria": @"桌面布局", @"Cylinder": @"翻页特效", @"Dock5": @"五图标底栏", @"DuoMirror": @"双屏镜像", @"MilkyWay": @"多窗口", @"NetHUD": @"网速显示", @"HighFPSNative": @"120Hz 强制", @"FPSNative": @"帧率显示", @"AppData": @"应用数据", @"PullOverX": @"悬浮分屏", @"iPadDock": @"iPad Dock", @"ClipLog": @"剪贴板记录", @"Themes": @"图标主题"};
+    static NSDictionary *zhNames; if (!zhNames) zhNames = @{@"2nd": @"第二屏", @"Atria": @"桌面布局", @"Cylinder": @"翻页特效", @"Dock5": @"五图标底栏", @"DuoMirror": @"双屏镜像", @"MilkyWay": @"多窗口", @"NetHUD": @"网速显示", @"HighFPSNative": @"120Hz 强制", @"FPSNative": @"帧率显示", @"AppData": @"应用数据", @"PullOverX": @"悬浮分屏", @"iPadDock": @"iPad Dock", @"CleanDrawer": @"侧边抽屉", @"ClipLog": @"剪贴板记录", @"Themes": @"图标主题"};
     cell.textLabel.text = package ? (package[@"name"] ?: name) : (zhNames[name] ?: name);
     cell.detailTextLabel.text = package[@"version"];
     cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
