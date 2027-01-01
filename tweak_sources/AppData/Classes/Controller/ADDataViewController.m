@@ -40,6 +40,8 @@ static UIImage *ADStoreButtonImage(void) {
 @property (nonatomic, strong) UIView *panelView;
 @property (nonatomic, strong) UIControl *backdropView;
 @property (nonatomic, weak) UIView *containerView;
+@property (nonatomic, weak) UIView *headerView;
+@property (nonatomic, weak) UIView *grabberView;
 @property (nonatomic, strong) UINavigationController *embeddedSettingsNav;
 @property (nonatomic) CGRect layoutBounds;
 @property (nonatomic) CGRect tableFrame;
@@ -242,9 +244,32 @@ static UIImage *ADStoreButtonImage(void) {
 
 #pragma mark - 功能设置（内嵌主面板）
 
-// 功能设置在主面板玻璃容器内呈现：外层面板与遮罩保持不动、不隐藏，
-// 设置页（标题+右上角❌走导航栏）替换面板内容，列表直接放在玻璃上，
-// 不另起全屏页盖住主面板，也没有内层灰色卡片。
+// 功能设置与主面板共用同一块悬浮玻璃：位置、尺寸、玻璃样式完全一致
+// （layoutPanel 的贴底 2/3 高面板），只是把面板内容换成功能设置。
+// 标题居中、右上角❌都在面板顶部内侧（导航栏），顶部小横条保留，
+// 不另起高悬浮层、不套外层大灰底、没有双层。
+- (CGRect)embeddedSettingsFrame {
+    CGRect bounds = self.containerView.bounds;
+    // 顶部留 16pt 给小横条，与主面板头部排布一致，标题/❌在其下方。
+    return CGRectMake(0, 16, bounds.size.width, MAX(0, bounds.size.height - 16));
+}
+
+// 只藏/恢复面板里的主内容（头部+列表），面板本体、玻璃、遮罩全程不动，
+// 避免透明设置列表底下透出主内容形成双层观感。
+- (void)setMainContentHidden:(BOOL)hidden {
+    if (hidden) {
+        self.headerView.hidden = YES;
+        self.tableView.hidden = YES;
+        self.moreTableView.hidden = YES;
+        self.versionListView.hidden = YES;
+    } else {
+        self.headerView.hidden = NO;
+        self.tableView.hidden = self.inDetail;
+        self.moreTableView.hidden = !self.inDetail || self.versionListView != nil;
+        self.versionListView.hidden = !self.inDetail;
+    }
+}
+
 - (void)showEmbeddedSettings:(UIViewController *)settings {
     if (self.closed || self.embeddedSettingsNav || !self.containerView) return;
     if ([settings isKindOfClass:ADGlassTableViewController.class]) {
@@ -255,29 +280,34 @@ static UIImage *ADStoreButtonImage(void) {
     }
     UINavigationController *nav = [[UINavigationController alloc]
                                    initWithRootViewController:settings];
+    nav.navigationBar.prefersLargeTitles = NO;
     nav.view.backgroundColor = UIColor.clearColor;
     self.embeddedSettingsNav = nav;
     [self addChildViewController:nav];
-    nav.view.frame = self.panelView.bounds;
+    nav.view.frame = [self embeddedSettingsFrame];
     nav.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     nav.view.alpha = 0;
+    [self setMainContentHidden:YES];
     [self.containerView addSubview:nav.view];
+    [self.containerView bringSubviewToFront:self.grabberView];
     [nav didMoveToParentViewController:self];
     [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.22
                      animations:^{ nav.view.alpha = 1; }];
 }
 
-// 点❌退出功能设置，回到主面板内容；主面板本身从未隐藏。
+// 点❌退出功能设置，回到主面板内容；主面板本身从未隐藏、位置尺寸未变。
 - (void)hideEmbeddedSettings {
     UINavigationController *nav = self.embeddedSettingsNav;
     if (!nav) return;
     self.embeddedSettingsNav = nil;
     [nav willMoveToParentViewController:nil];
+    __weak typeof(self) weakSelf = self;
     [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.18
                      animations:^{ nav.view.alpha = 0; }
                      completion:^(BOOL finished) {
         [nav.view removeFromSuperview];
         [nav removeFromParentViewController];
+        [weakSelf setMainContentHidden:NO];
     }];
 }
 
@@ -348,6 +378,7 @@ static UIImage *ADStoreButtonImage(void) {
     [self layoutPanel];
     UIView *containerView = [ADAppearance.sharedInstance installPanelInView:self.panelView];
     self.containerView = containerView;
+    [self addGrabberToContainer:containerView];
     [self addHeaderToContainer:containerView];
     [self addTablesToContainer:containerView];
     [self updateShadow];
@@ -372,26 +403,46 @@ static UIImage *ADStoreButtonImage(void) {
     return button;
 }
 
+// 顶部小横条挂在玻璃容器层：主面板和功能设置共用，换内容时不消失、可拖关。
+- (void)addGrabberToContainer:(UIView *)containerView {
+    UIView *grabberHitView = [UIView new];
+    grabberHitView.translatesAutoresizingMaskIntoConstraints = NO;
+    grabberHitView.isAccessibilityElement = YES;
+    grabberHitView.accessibilityLabel = ADLocalizedString(@"Close");
+    [containerView addSubview:grabberHitView];
+    self.grabberView = grabberHitView;
+    [NSLayoutConstraint activateConstraints:@[
+        [grabberHitView.centerXAnchor constraintEqualToAnchor:containerView.centerXAnchor],
+        [grabberHitView.topAnchor constraintEqualToAnchor:containerView.topAnchor],
+        [grabberHitView.widthAnchor constraintEqualToConstant:120],
+        [grabberHitView.heightAnchor constraintEqualToConstant:20]
+    ]];
+    UIView *grabber = [UIView new];
+    grabber.backgroundColor = UIColor.tertiaryLabelColor;
+    grabber.layer.cornerRadius = 2.5;
+    grabber.translatesAutoresizingMaskIntoConstraints = NO;
+    [grabberHitView addSubview:grabber];
+    [NSLayoutConstraint activateConstraints:@[
+        [grabber.centerXAnchor constraintEqualToAnchor:grabberHitView.centerXAnchor],
+        [grabber.topAnchor constraintEqualToAnchor:grabberHitView.topAnchor constant:8],
+        [grabber.widthAnchor constraintEqualToConstant:36],
+        [grabber.heightAnchor constraintEqualToConstant:5]
+    ]];
+    UIPanGestureRecognizer *drag = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragHeader:)];
+    drag.delegate = self;
+    [grabberHitView addGestureRecognizer:drag];
+}
+
 - (void)addHeaderToContainer:(UIView *)containerView {
     UIView *header = [UIView new];
     header.translatesAutoresizingMaskIntoConstraints = NO;
+    self.headerView = header;
     [containerView addSubview:header];
     [NSLayoutConstraint activateConstraints:@[
         [header.topAnchor constraintEqualToAnchor:containerView.topAnchor],
         [header.leadingAnchor constraintEqualToAnchor:containerView.leadingAnchor],
         [header.trailingAnchor constraintEqualToAnchor:containerView.trailingAnchor],
         [header.heightAnchor constraintEqualToConstant:ADHeaderHeight]
-    ]];
-    UIView *grabber = [UIView new];
-    grabber.backgroundColor = UIColor.tertiaryLabelColor;
-    grabber.layer.cornerRadius = 2.5;
-    grabber.translatesAutoresizingMaskIntoConstraints = NO;
-    [header addSubview:grabber];
-    [NSLayoutConstraint activateConstraints:@[
-        [grabber.centerXAnchor constraintEqualToAnchor:header.centerXAnchor],
-        [grabber.topAnchor constraintEqualToAnchor:header.topAnchor constant:8],
-        [grabber.widthAnchor constraintEqualToConstant:36],
-        [grabber.heightAnchor constraintEqualToConstant:5]
     ]];
     UIPanGestureRecognizer *drag = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragHeader:)];
     drag.delegate = self;
@@ -505,7 +556,7 @@ static UIImage *ADStoreButtonImage(void) {
         UIView *visible = self.inDetail ? (self.versionListView ?: (UIView *)self.moreTableView) : self.tableView;
         visible.frame = self.tableFrame;
     }
-    self.embeddedSettingsNav.view.frame = self.panelView.bounds;
+    self.embeddedSettingsNav.view.frame = [self embeddedSettingsFrame];
     [self updateShadow];
 }
 

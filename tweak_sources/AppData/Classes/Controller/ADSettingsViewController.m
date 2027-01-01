@@ -90,6 +90,9 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
 @property (nonatomic, strong, readwrite) UIView *panelContentView;
 @property (nonatomic, strong) UIView *panelView;
 @property (nonatomic, strong) UIButton *fallbackCloseButton;
+@property (nonatomic, strong) UILabel *fallbackTitleLabel;
+@property (nonatomic, strong) UIButton *fallbackBackButton;
+@property (nonatomic, strong) UIButton *fallbackActionButton;
 @end
 
 @implementation ADGlassTableViewController
@@ -105,16 +108,101 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
         // 列表直接铺在外层玻璃上（标题与右上角❌走导航栏）。
         self.panelContentView = self.view;
     } else {
+        // 兜底独立呈现也用主面板同款悬浮玻璃：贴底、底部留 5pt、
+        // 高度为屏幕 2/3（iPad 一半居中）、宽度屏宽-10 上限 430，
+        // 不顶到屏幕上部、不铺满全屏。标题与❌在面板顶部内侧。
+        UIControl *backdrop = [[UIControl alloc] initWithFrame:self.view.bounds];
+        backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        backdrop.backgroundColor = [UIColor colorWithWhite:0 alpha:0.3];
+        [backdrop addTarget:self action:@selector(ad_close:)
+           forControlEvents:UIControlEventTouchUpInside];
+        [self.view addSubview:backdrop];
         self.panelView = [UIView new];
         self.panelView.translatesAutoresizingMaskIntoConstraints = NO;
         [self.view addSubview:self.panelView];
+        BOOL pad = IS_IPAD;
+        NSLayoutConstraint *width = [self.panelView.widthAnchor
+            constraintEqualToAnchor:self.view.widthAnchor
+                         multiplier:pad ? 0.5 : 1.0
+                           constant:pad ? 0 : -10];
+        width.priority = UILayoutPriorityDefaultHigh;
         [NSLayoutConstraint activateConstraints:@[
-            [self.panelView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:5],
-            [self.panelView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:5],
-            [self.panelView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-5],
-            [self.panelView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-5],
+            [self.panelView.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+            width,
+            [self.panelView.widthAnchor constraintLessThanOrEqualToConstant:430],
+            [self.panelView.heightAnchor constraintEqualToAnchor:self.view.heightAnchor
+                                                      multiplier:pad ? 0.5 : 2.0 / 3.0],
+            pad ? [self.panelView.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor]
+                : [self.panelView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor
+                                                              constant:-5],
         ]];
         self.panelContentView = [ADAppearance.sharedInstance installPanelInView:self.panelView];
+        // 顶部小横条，与主面板一致。
+        UIView *grabber = [UIView new];
+        grabber.backgroundColor = UIColor.tertiaryLabelColor;
+        grabber.layer.cornerRadius = 2.5;
+        grabber.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.panelContentView addSubview:grabber];
+        [NSLayoutConstraint activateConstraints:@[
+            [grabber.centerXAnchor constraintEqualToAnchor:self.panelContentView.centerXAnchor],
+            [grabber.topAnchor constraintEqualToAnchor:self.panelContentView.topAnchor constant:8],
+            [grabber.widthAnchor constraintEqualToConstant:36],
+            [grabber.heightAnchor constraintEqualToConstant:5],
+        ]];
+        // 标题居中、❌右上角都在面板顶部内侧，不用屏幕顶部的导航栏
+        // （导航栏在 viewWillAppear 里隐藏，避免标题/❌跑到面板外层）。
+        self.fallbackTitleLabel = [UILabel new];
+        self.fallbackTitleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+        self.fallbackTitleLabel.textColor = ADAppearance.sharedInstance.primaryTextColor;
+        self.fallbackTitleLabel.textAlignment = NSTextAlignmentCenter;
+        self.fallbackTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        self.fallbackTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.panelContentView addSubview:self.fallbackTitleLabel];
+        UIButtonConfiguration *closeConfig = UIButtonConfiguration.plainButtonConfiguration;
+        closeConfig.image = [UIImage systemImageNamed:@"xmark"];
+        closeConfig.preferredSymbolConfigurationForImage =
+            [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightBold];
+        closeConfig.background.backgroundColor = ADAppearance.sharedInstance.controlFillColor;
+        closeConfig.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        closeConfig.baseForegroundColor = ADAppearance.sharedInstance.primaryTextColor;
+        self.fallbackCloseButton = [UIButton buttonWithConfiguration:closeConfig primaryAction:nil];
+        self.fallbackCloseButton.translatesAutoresizingMaskIntoConstraints = NO;
+        self.fallbackCloseButton.accessibilityLabel = @"关闭";
+        [self.fallbackCloseButton addTarget:self action:@selector(ad_close:)
+                           forControlEvents:UIControlEventTouchUpInside];
+        [self.panelContentView addSubview:self.fallbackCloseButton];
+        UIButtonConfiguration *backConfig = UIButtonConfiguration.plainButtonConfiguration;
+        backConfig.image = [UIImage systemImageNamed:@"chevron.backward"];
+        backConfig.baseForegroundColor = ADAppearance.sharedInstance.primaryTextColor;
+        self.fallbackBackButton = [UIButton buttonWithConfiguration:backConfig primaryAction:nil];
+        self.fallbackBackButton.translatesAutoresizingMaskIntoConstraints = NO;
+        self.fallbackBackButton.accessibilityLabel = @"返回";
+        self.fallbackBackButton.hidden = YES;
+        [self.fallbackBackButton addTarget:self action:@selector(ad_close:)
+                          forControlEvents:UIControlEventTouchUpInside];
+        [self.panelContentView addSubview:self.fallbackBackButton];
+        self.fallbackActionButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        self.fallbackActionButton.titleLabel.font = [UIFont systemFontOfSize:16];
+        self.fallbackActionButton.translatesAutoresizingMaskIntoConstraints = NO;
+        self.fallbackActionButton.hidden = YES;
+        [self.panelContentView addSubview:self.fallbackActionButton];
+        [NSLayoutConstraint activateConstraints:@[
+            [self.fallbackTitleLabel.topAnchor constraintEqualToAnchor:self.panelContentView.topAnchor constant:16],
+            [self.fallbackTitleLabel.centerXAnchor constraintEqualToAnchor:self.panelContentView.centerXAnchor],
+            [self.fallbackTitleLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.panelContentView.leadingAnchor constant:84],
+            [self.fallbackTitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.panelContentView.trailingAnchor constant:-84],
+            [self.fallbackTitleLabel.heightAnchor constraintEqualToConstant:44],
+            [self.fallbackCloseButton.centerYAnchor constraintEqualToAnchor:self.fallbackTitleLabel.centerYAnchor],
+            [self.fallbackCloseButton.trailingAnchor constraintEqualToAnchor:self.panelContentView.trailingAnchor constant:-16],
+            [self.fallbackCloseButton.widthAnchor constraintEqualToConstant:32],
+            [self.fallbackCloseButton.heightAnchor constraintEqualToConstant:32],
+            [self.fallbackBackButton.centerYAnchor constraintEqualToAnchor:self.fallbackTitleLabel.centerYAnchor],
+            [self.fallbackBackButton.leadingAnchor constraintEqualToAnchor:self.panelContentView.leadingAnchor constant:12],
+            [self.fallbackBackButton.widthAnchor constraintEqualToConstant:36],
+            [self.fallbackBackButton.heightAnchor constraintEqualToConstant:36],
+            [self.fallbackActionButton.centerYAnchor constraintEqualToAnchor:self.fallbackTitleLabel.centerYAnchor],
+            [self.fallbackActionButton.trailingAnchor constraintEqualToAnchor:self.fallbackCloseButton.leadingAnchor constant:-8],
+        ]];
     }
 
     // 普通列表而非分组：分组样式会给每组套一层灰色圆角卡片（双层观感），
@@ -131,37 +219,36 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
     self.tableView.delegate = self;
     [self.panelContentView addSubview:self.tableView];
     [NSLayoutConstraint activateConstraints:@[
-        [self.tableView.topAnchor constraintEqualToAnchor:self.panelContentView.topAnchor],
+        [self.tableView.topAnchor constraintEqualToAnchor:self.panelContentView.topAnchor
+                                                constant:self.embeddedInPanel ? 0 : 60],
         [self.tableView.leadingAnchor constraintEqualToAnchor:self.panelContentView.leadingAnchor],
         [self.tableView.trailingAnchor constraintEqualToAnchor:self.panelContentView.trailingAnchor],
         [self.tableView.bottomAnchor constraintEqualToAnchor:self.panelContentView.bottomAnchor],
     ]];
 
-    // 没有导航栏时（直接呈现）给一个右上角关闭按钮；有导航栏时由子类放 navigationItem
-    if (!self.navigationController) {
-        UIButtonConfiguration *config = UIButtonConfiguration.plainButtonConfiguration;
-        config.image = [UIImage systemImageNamed:@"xmark.circle.fill"];
-        config.baseForegroundColor = ADAppearance.sharedInstance.secondaryTextColor;
-        config.preferredSymbolConfigurationForImage =
-            [UIImageSymbolConfiguration configurationWithPointSize:24 weight:UIImageSymbolWeightRegular];
-        self.fallbackCloseButton = [UIButton buttonWithConfiguration:config primaryAction:nil];
-        self.fallbackCloseButton.translatesAutoresizingMaskIntoConstraints = NO;
-        self.fallbackCloseButton.accessibilityLabel = @"关闭";
-        [self.fallbackCloseButton addTarget:self action:@selector(ad_close:)
-                           forControlEvents:UIControlEventTouchUpInside];
-        [self.panelContentView addSubview:self.fallbackCloseButton];
-        [NSLayoutConstraint activateConstraints:@[
-            [self.fallbackCloseButton.topAnchor constraintEqualToAnchor:self.panelContentView.topAnchor constant:10],
-            [self.fallbackCloseButton.trailingAnchor constraintEqualToAnchor:self.panelContentView.trailingAnchor constant:-14],
-            [self.fallbackCloseButton.widthAnchor constraintEqualToConstant:32],
-            [self.fallbackCloseButton.heightAnchor constraintEqualToConstant:32],
-        ]];
-    }
+    // 兜底模式的标题/❌已在面板顶部内建好（见上），内嵌模式走导航栏。
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     self.overrideUserInterfaceStyle = ADAppearance.sharedInstance.panelInterfaceStyle;
+    if (!self.embeddedInPanel) {
+        // 兜底独立呈现：隐藏屏幕顶部导航栏，标题/❌用面板内自建的那排。
+        [self.navigationController setNavigationBarHidden:YES animated:animated];
+        self.fallbackTitleLabel.text = self.title;
+        self.fallbackBackButton.hidden =
+            self.navigationController.viewControllers.firstObject == self;
+        UIBarButtonItem *actionItem = self.navigationItem.rightBarButtonItem;
+        BOOL showAction = actionItem.title.length > 0;
+        self.fallbackActionButton.hidden = !showAction;
+        if (showAction) {
+            [self.fallbackActionButton setTitle:actionItem.title forState:UIControlStateNormal];
+            [self.fallbackActionButton removeTarget:nil action:NULL
+                                   forControlEvents:UIControlEventTouchUpInside];
+            [self.fallbackActionButton addTarget:actionItem.target action:actionItem.action
+                                 forControlEvents:UIControlEventTouchUpInside];
+        }
+    }
     self.navigationController.view.backgroundColor = UIColor.clearColor;
     UINavigationBar *bar = self.navigationController.navigationBar;
     UINavigationBarAppearance *appearance = [UINavigationBarAppearance new];
@@ -250,7 +337,9 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
     } else {
         UINavigationController *nav = [[UINavigationController alloc]
                                        initWithRootViewController:viewController];
-        nav.modalPresentationStyle = UIModalPresentationPageSheet;
+        // 透明全屏：只显示贴底悬浮玻璃面板，不套系统 sheet 外层大灰底。
+        nav.modalPresentationStyle = UIModalPresentationOverFullScreen;
+        nav.view.backgroundColor = UIColor.clearColor;
         [self presentViewController:nav animated:YES completion:nil];
     }
 }
