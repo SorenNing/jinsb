@@ -56,8 +56,9 @@ typedef NS_ENUM(NSInteger, UIGlassEffectStyle) { UIGlassEffectStyleRegular = 0 }
 - (UIView *)installPanelInView:(UIView *)view {
     CGFloat radius = [self panelCornerRadius];
     UIVisualEffectView *material = [[UIVisualEffectView alloc] initWithEffect:nil];
-    material.frame = view.bounds;
-    material.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    // 约束铺满：调用时 view.bounds 可能还是零（AutoLayout 面板），
+    // 旧版 frame+autoresizing 会让玻璃尺寸不对、露出灰底。
+    material.translatesAutoresizingMaskIntoConstraints = NO;
     if (@available(iOS 26.0, *)) {
         Class<ADGlassEffectFactory> glass = NSClassFromString(@"UIGlassEffect");
         material.effect = [glass effectWithStyle:UIGlassEffectStyleRegular];
@@ -78,6 +79,12 @@ typedef NS_ENUM(NSInteger, UIGlassEffectStyle) { UIGlassEffectStyleRegular = 0 }
         view.layer.shadowOpacity = 0.28;
     }
     [view addSubview:material];
+    [NSLayoutConstraint activateConstraints:@[
+        [material.topAnchor constraintEqualToAnchor:view.topAnchor],
+        [material.leadingAnchor constraintEqualToAnchor:view.leadingAnchor],
+        [material.trailingAnchor constraintEqualToAnchor:view.trailingAnchor],
+        [material.bottomAnchor constraintEqualToAnchor:view.bottomAnchor],
+    ]];
     return material.contentView;
 }
 

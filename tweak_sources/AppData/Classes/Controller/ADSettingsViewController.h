@@ -17,6 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, readonly) UITableView *tableView;
 /// 玻璃容器内容视图（表格已铺满；需要叠加搜索框等时加在这里）
 @property (nonatomic, strong, readonly) UIView *panelContentView;
+/// 整页关闭后回调（恢复被隐藏的主面板）
+@property (nonatomic, copy, nullable) void (^onClose)(void);
 
 /// 取一个已套玻璃样式的 cell（透明底、ADAppearance 文字色）
 - (UITableViewCell *)ad_cellForTableView:(UITableView *)tableView

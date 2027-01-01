@@ -368,7 +368,12 @@
             ADSettingsViewController *settings = [[ADSettingsViewController alloc]
                 initWithBundleID:self.appData.bundleIdentifier appName:self.appData.name];
             UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settings];
-            nav.modalPresentationStyle = UIModalPresentationPageSheet;
+            // 单层呈现：全屏透明 + 隐藏底下主面板，不再双层灰面板叠着。
+            nav.modalPresentationStyle = UIModalPresentationOverFullScreen;
+            nav.view.backgroundColor = UIColor.clearColor;
+            __weak ADDataViewController *panel = self.dataViewController;
+            settings.onClose = ^{ [panel setPanelHidden:NO]; };
+            [panel setPanelHidden:YES];
             [self.dataViewController presentViewController:nav animated:YES completion:nil];
         }
     } else if ([self isContainersSection:indexPath.section] || [self isAppGroupsSection:indexPath.section]) {

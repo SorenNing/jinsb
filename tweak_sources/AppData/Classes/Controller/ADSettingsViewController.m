@@ -91,8 +91,8 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.overrideUserInterfaceStyle = ADAppearance.sharedInstance.panelInterfaceStyle;
-    // 半透明深色底，与面板 backdrop 一致；玻璃容器叠在上面
-    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.3];
+    // 透明底：玻璃直接透出桌面，与主面板一致；旧版黑底+PageSheet 灰底叠成整页灰。
+    self.view.backgroundColor = UIColor.clearColor;
 
     self.panelView = [UIView new];
     self.panelView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -149,7 +149,14 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     self.overrideUserInterfaceStyle = ADAppearance.sharedInstance.panelInterfaceStyle;
+    self.navigationController.view.backgroundColor = UIColor.clearColor;
     UINavigationBar *bar = self.navigationController.navigationBar;
+    UINavigationBarAppearance *appearance = [UINavigationBarAppearance new];
+    [appearance configureWithTransparentBackground];
+    bar.standardAppearance = appearance;
+    bar.scrollEdgeAppearance = appearance;
+    bar.compactAppearance = appearance;
+    bar.translucent = YES;
     bar.tintColor = ADAppearance.sharedInstance.primaryTextColor;
     bar.titleTextAttributes = @{NSForegroundColorAttributeName:
                                 ADAppearance.sharedInstance.primaryTextColor};
@@ -195,6 +202,9 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
         cell = [[UITableViewCell alloc] initWithStyle:style reuseIdentifier:identifier];
     }
     cell.backgroundColor = UIColor.clearColor;
+    cell.contentView.backgroundColor = UIColor.clearColor;
+    if (!cell.backgroundView) cell.backgroundView = [UIView new];
+    cell.backgroundView.backgroundColor = UIColor.clearColor;
     cell.textLabel.font = [UIFont systemFontOfSize:16];
     cell.detailTextLabel.font = [UIFont systemFontOfSize:12.5];
     cell.detailTextLabel.numberOfLines = 0;
@@ -206,6 +216,8 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
 
 - (UISwitch *)ad_switchWithOn:(BOOL)on target:(id)target action:(SEL)action tag:(NSInteger)tag {
     UISwitch *toggle = [[UISwitch alloc] init];
+    toggle.onTintColor = UIColor.systemGreenColor;
+    toggle.tintColor = [UIColor.labelColor colorWithAlphaComponent:0.25];
     toggle.on = on;
     toggle.tag = tag;
     [toggle addTarget:target action:action forControlEvents:UIControlEventValueChanged];
@@ -218,7 +230,8 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
     } else {
         UINavigationController *nav = [[UINavigationController alloc]
                                        initWithRootViewController:viewController];
-        nav.modalPresentationStyle = UIModalPresentationPageSheet;
+        nav.modalPresentationStyle = UIModalPresentationOverFullScreen;
+        nav.view.backgroundColor = UIColor.clearColor;
         [self presentViewController:nav animated:YES completion:nil];
     }
 }
@@ -228,9 +241,11 @@ static BOOL ADUnzipTheme(NSString *zipPath, NSString *destDir, NSError **error) 
     if (nav && nav.viewControllers.firstObject != self) {
         [nav popViewControllerAnimated:YES];
     } else if (nav && nav.presentingViewController) {
-        [nav dismissViewControllerAnimated:YES completion:nil];
+        void (^onClose)(void) = self.onClose;
+        [nav dismissViewControllerAnimated:YES completion:^{ if (onClose) onClose(); }];
     } else {
-        [self dismissViewControllerAnimated:YES completion:nil];
+        void (^onClose)(void) = self.onClose;
+        [self dismissViewControllerAnimated:YES completion:^{ if (onClose) onClose(); }];
     }
 }
 

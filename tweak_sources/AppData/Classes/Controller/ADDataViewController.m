@@ -19,6 +19,7 @@
 static const CGFloat ADHeaderHeight = 96;
 static UIWindow *ADPanelWindow;
 static ADDataViewController *ADVisiblePanel;
+static BOOL ADPanelPresenting;
 
 static UIImage *ADStoreButtonImage(void) {
     static const unsigned char image2x[] = {
@@ -36,6 +37,7 @@ static UIImage *ADStoreButtonImage(void) {
 @interface ADDataViewController () <UIGestureRecognizerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 
 @property (nonatomic, strong) UIView *panelView;
+@property (nonatomic, strong) UIControl *backdropView;
 @property (nonatomic) CGRect layoutBounds;
 @property (nonatomic) CGRect tableFrame;
 @property (nonatomic) BOOL pad;
@@ -90,6 +92,7 @@ static UIImage *ADStoreButtonImage(void) {
         return;
     }
 
+    if (ADPanelPresenting) return;   // 数据后台构建中，防重复上滑重复呈现闪烁
     if (ADVisiblePanel) {
         if (!ADVisiblePanel.closed && ADPanelWindow && !ADPanelWindow.hidden) return;
         ADVisiblePanel = nil;   // 面板没正常关闭留下的残留，清掉再打开
@@ -121,27 +124,33 @@ static UIImage *ADStoreButtonImage(void) {
         ADPanelWindow.windowScene = scene;
     }
     ADPanelWindow.frame = host.frame;
+    ADPanelPresenting = YES;
     UIViewController *placeholder = [UIViewController new];
-    placeholder.view.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.25];
+    // 占位必须透明：旧版先铺一层黑再换面板，等于闪一下。
+    placeholder.view.backgroundColor = UIColor.clearColor;
     ADPanelWindow.rootViewController = placeholder;
     ADPanelWindow.hidden = NO;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         UIImage *iconImage = [ADIconManager imageForBundleID:bundleID];
         ADAppData *appData = [ADAppData appDataForBundleIdentifier:bundleID iconImage:iconImage];
         dispatch_async(dispatch_get_main_queue(), ^{
+            ADPanelPresenting = NO;
             if (ADPanelWindow.rootViewController != placeholder) return;
             ADDataViewController *controller = [[ADDataViewController alloc] initWithAppData:appData];
             ADVisiblePanel = controller;
             ADPanelWindow.rootViewController = controller;
             if (!controller.pad) controller.dockDismissed = [self dismissFloatingDockIfNeededWithCompletion:nil];
             [controller.view layoutIfNeeded];
-            if (!UIAccessibilityIsReduceMotionEnabled()) {
-                CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
-                slide.fromValue = @(CGRectGetMaxY(controller.view.bounds) - CGRectGetMinY(controller.panelView.frame));
-                slide.toValue = @0;
-                slide.duration = 0.25;
-                [controller.panelView.layer addAnimation:slide forKey:@"AppDataSlide"];
-            }
+            // 单次呈现：遮罩淡入 + 面板 transform 上滑，动画期间不重建/不改 frame。
+            controller.backdropView.alpha = 0;
+            CGFloat travel = CGRectGetMaxY(controller.view.bounds) - CGRectGetMinY(controller.panelView.frame);
+            controller.panelView.transform = CGAffineTransformMakeTranslation(0, travel);
+            [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.28
+                                  delay:0 options:UIViewAnimationOptionCurveEaseOut
+                             animations:^{
+                controller.backdropView.alpha = 1;
+                controller.panelView.transform = CGAffineTransformIdentity;
+            } completion:nil];
             [[UISelectionFeedbackGenerator new] selectionChanged];
         });
     });
@@ -220,6 +229,12 @@ static UIImage *ADStoreButtonImage(void) {
     self.versionListView = nil;
     self.appData = nil;
     ADVisiblePanel = nil;
+    ADPanelPresenting = NO;
+}
+
+- (void)setPanelHidden:(BOOL)hidden {
+    self.panelView.hidden = hidden;
+    self.backdropView.hidden = hidden;
 }
 
 - (void)closePanel:(id)sender {
@@ -282,6 +297,7 @@ static UIImage *ADStoreButtonImage(void) {
     UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(closePanel:)];
     swipe.direction = UISwipeGestureRecognizerDirectionDown | UISwipeGestureRecognizerDirectionUp;
     [backdrop addGestureRecognizer:swipe];
+    self.backdropView = backdrop;
     [self.view addSubview:backdrop];
     self.panelView = [UIView new];
     [self.view addSubview:self.panelView];

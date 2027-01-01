@@ -434,7 +434,8 @@ NSString *const ADRedirectBlockSafari = @"blockSafari";
     } else {
         UINavigationController *nav = [[UINavigationController alloc]
                                        initWithRootViewController:controller];
-        nav.modalPresentationStyle = UIModalPresentationPageSheet;
+        nav.modalPresentationStyle = UIModalPresentationOverFullScreen;
+        nav.view.backgroundColor = UIColor.clearColor;
         [host presentViewController:nav animated:YES completion:nil];
     }
 }
