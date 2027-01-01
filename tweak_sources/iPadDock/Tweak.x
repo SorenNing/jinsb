@@ -51,6 +51,9 @@ static double IPDPrefNum(const char *key) { return rl_pref_double("iPadDock", ke
 @property (nonatomic, strong) NSArray *stockDocks;
 @property (nonatomic, strong) NSMutableArray *buttonEntries;
 @property (nonatomic) NSTimeInterval lastStockCheck;
+@property (nonatomic, strong) UIWindow *folderWindow;
+@property (nonatomic) BOOL refreshing, refreshQueued;
+@property (nonatomic, copy) NSString *recentSig;
 @end
 
 static IPDDock *gDock;
@@ -235,7 +238,8 @@ static IPDDock *gDock;
 }
 
 - (void)toggleFolderBar:(NSDictionary *)entry {
-    if (self.folderBar) { [self.folderBar removeFromSuperview]; self.folderBar = nil; return; }
+    if (self.folderBar) { [self.folderBar removeFromSuperview]; self.folderBar = nil;
+        self.folderWindow.hidden = YES; return; }
     NSArray *apps = entry[@"apps"];
     CGFloat size = 48, gap = 10, pad = 12;
     CGFloat w = pad * 2 + apps.count * size + MAX(0, (NSInteger)apps.count - 1) * gap;
@@ -251,9 +255,14 @@ static IPDDock *gDock;
         [bar addSubview:b];
         x += size + gap;
     }
-    CGRect pf = self.platter.frame;
-    bar.center = CGPointMake(CGRectGetMidX(pf), CGRectGetMinY(pf) - bar.bounds.size.height / 2 - 10);
-    [self.window addSubview:bar];
+    CGRect pf = self.window.frame;
+    if (!self.folderWindow)
+        self.folderWindow = [self makeWindow:CGRectZero level:101.0];
+    self.folderWindow.frame = CGRectMake(CGRectGetMidX(pf) - w / 2,
+        CGRectGetMinY(pf) - bar.bounds.size.height - 10, w, bar.bounds.size.height);
+    bar.frame = self.folderWindow.bounds;
+    [self.folderWindow addSubview:bar];
+    self.folderWindow.hidden = NO;
     self.folderBar = bar;
 }
 
@@ -271,10 +280,11 @@ static IPDDock *gDock;
 
 - (void)rebuild {
     if (!self.window) {
-        self.window = [self makeWindow:UIScreen.mainScreen.bounds level:100.0];
+        self.window = [self makeWindow:CGRectZero level:100.0];
         self.window.userInteractionEnabled = YES;
     }
     [self.folderBar removeFromSuperview]; self.folderBar = nil;
+    self.folderWindow.hidden = YES;
     [self.platter removeFromSuperview];
     [self.buttonEntries removeAllObjects];
 
@@ -294,8 +304,9 @@ static IPDDock *gDock;
     CGFloat bottom = style == 0 ? 18 : style == 1 ? 10 : style == 2 ? 6 : 0;
     if (style == 3) { width = screen.width; height = icon + 22; }
 
-    UIView *platter = [[UIView alloc] initWithFrame:
-        CGRectMake((screen.width - width) / 2, screen.height - bottom - height, width, height)];
+    self.window.frame = CGRectMake((screen.width - width) / 2,
+                                   screen.height - bottom - height, width, height);
+    UIView *platter = [[UIView alloc] initWithFrame:self.window.bounds];
     platter.layer.cornerRadius = radius;
     platter.layer.shadowColor = UIColor.blackColor.CGColor;
     platter.layer.shadowOpacity = IPDPrefBool("background") ? 0.25 : 0;
@@ -340,6 +351,7 @@ static IPDDock *gDock;
         (long)rl_pref_choice("iPadDock", "bgColor"),
         IPDPrefBool("background"), IPDPrefBool("divider"), IPDPrefBool("folders"),
         IPDPrefStr("favorites"), screen.width];
+    self.recentSig = [recent description];
     [self updateVisibilityAnimated:NO];
 }
 
@@ -356,6 +368,8 @@ static IPDDock *gDock;
     BOOL show = [self shouldShow];
     self.shown = show;
     if (!self.window) return;
+    self.window.hidden = !show;
+    if (!show) self.folderWindow.hidden = YES;
     self.window.userInteractionEnabled = show;
     void (^changes)(void) = ^{
         self.platter.alpha = show ? 1 : 0;
@@ -396,38 +410,34 @@ static IPDDock *gDock;
 
 #pragma mark - stock dock + state
 
+// Hiding the stock dock: rl_find_views sweeps every SpringBoard window and
+// blocks its main thread while we wait - doing that on a 2 s timer (plus a
+// remote SBMainWorkspace poll) stalled SpringBoard until the watchdog
+// resprung it. Now: sweep once, cache the views, re-hide only on the
+// front-app -> home transition, throttled, no polling at all.
 - (void)applyStockDock {
     if (!IPDPrefBool("hideStock")) return;
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
-    BOOL stale = !self.stockDocks.count || now - self.lastStockCheck > 10;
-    if (!stale) for (UIView *v in self.stockDocks) if (!v.window) { stale = YES; break; }
-    if (stale) {
-        self.lastStockCheck = now;
+    if (now - self.lastStockCheck < 5) return;
+    self.lastStockCheck = now;
+    if (!self.stockDocks.count) {
         NSMutableArray *found = [NSMutableArray array];
         for (NSString *cls in @[@"SBDockView", @"SBFloatingDockView"])
             [found addObjectsFromArray:rl_find_views(cls.UTF8String)];
         self.stockDocks = found;
     }
-    for (UIView *v in self.stockDocks) {
-        if (!v.hidden) {
-            v.hidden = YES;
-            rl_when_app_gone(v, @selector(setHidden:), NO);
-        }
-    }
+    for (UIView *v in self.stockDocks)
+        if (!v.hidden) { v.hidden = YES; rl_when_app_gone(v, @selector(setHidden:), NO); }
 }
 
 - (void)refreshState {
-    @try {
-        Class cls = NSClassFromString(@"SBMainWorkspace");
-        id ws = [cls respondsToSelector:@selector(sharedInstance)] ? [cls sharedInstance] : nil;
-        if ([ws respondsToSelector:@selector(isSpringBoardActive)])
-            self.homeActive = [ws isSpringBoardActive];
-    } @catch (NSException *e) {}
-    [self applyStockDock];
+    if (self.homeActive) [self applyStockDock];
     [self updateVisibilityAnimated:YES];
 }
 
 - (void)refreshAll {
+    if (self.refreshing) { self.refreshQueued = YES; return; }
+    self.refreshing = YES;
     [self refreshEntries];
     NSString *before = self.signature;
     [self rebuild];
@@ -435,33 +445,14 @@ static IPDDock *gDock;
         rl_log(@"[iPadDock] %lu dock + %lu recent", (unsigned long)self.entries.count,
                (unsigned long)[self recentEntries].count);
     [self refreshState];
+    self.refreshing = NO;
+    if (self.refreshQueued) { self.refreshQueued = NO; [self refreshAll]; }
 }
 
 - (void)start {
+    self.homeActive = YES;
     [self refreshAll];
     rl_pref_changed("iPadDock", ^{ [gDock refreshAll]; });
-    // slow tick: home/app state + stock dock re-hide + dock apps may have changed.
-    // 2 s, and refreshEntries only rebuilds when the signature actually changes.
-    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-                                                     dispatch_get_main_queue());
-    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
-                              2 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
-    __block NSInteger tick = 0;
-    dispatch_source_set_event_handler(timer, ^{
-        [gDock refreshState];
-        if (++tick % 5 == 0) {   // every ~10 s re-read the stock dock apps
-            NSString *sig = gDock.signature;
-            [gDock refreshEntries];
-            // cheap change test: entry count + first/last bid
-            NSString *probe = [NSString stringWithFormat:@"%lu%@%@",
-                (unsigned long)gDock.entries.count,
-                gDock.entries.firstObject[@"bid"] ?: @"", gDock.entries.lastObject[@"bid"] ?: @""];
-            static NSString *lastProbe;
-            if (![probe isEqualToString:lastProbe]) { lastProbe = probe; [gDock rebuild]; }
-            (void)sig;
-        }
-    });
-    dispatch_resume(timer);
     rl_log(@"[iPadDock] started");
 }
 
@@ -475,10 +466,16 @@ static IPDDock *gDock;
         if ([display respondsToSelector:@selector(bundleIdentifier)])
             bid = [display bundleIdentifier];
     } @catch (NSException *e) {}
-    if ([bid isKindOfClass:NSString.class]) [gDock noteFront:bid];
+    BOOL home = ![bid isKindOfClass:NSString.class] || !bid.length ||
+                [bid isEqualToString:@"com.apple.springboard"];
     dispatch_async(dispatch_get_main_queue(), ^{
-        [gDock refreshEntries];
-        [gDock rebuild];          // recents changed with the front app
+        if (!home) [gDock noteFront:bid];
+        gDock.homeActive = home;
+        NSString *sig = [[gDock recentEntries] description];
+        if (![sig isEqualToString:gDock.recentSig]) {
+            gDock.recentSig = sig;
+            [gDock rebuild];      // only when the recent row actually changes
+        }
         [gDock refreshState];
     });
 }
@@ -487,13 +484,17 @@ static IPDDock *gDock;
 %hook SBFluidSwitcherViewController
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    gDock.switcherVisible = YES;
-    [gDock updateVisibilityAnimated:YES];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gDock.switcherVisible = YES;
+        [gDock updateVisibilityAnimated:YES];
+    });
 }
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
-    gDock.switcherVisible = NO;
-    [gDock updateVisibilityAnimated:YES];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gDock.switcherVisible = NO;
+        [gDock updateVisibilityAnimated:YES];
+    });
 }
 %end
 
