@@ -78,6 +78,10 @@ static void ADSyncSwipe(SBIconView *view, NSString *bid) {
     if (!ADLegacyChecked) ADLegacyChecked = [NSMutableSet set];
     NSNumber *key = @((uintptr_t)view);
     UISwipeGestureRecognizer *swipe = ADSwipeByView[key];
+    // 文件夹等无 bid 图标：没挂过手势就直接走，不查旧手势属性
+    // （旧版只给有 bid 的图标挂过；桌面翻页时文件夹图标批量复用，
+    // 每个都跨进程读一次属性纯属浪费）。
+    if (!bid.length && !swipe) return;
     if (!swipe && ![ADLegacyChecked containsObject:key]) {
         [ADLegacyChecked addObject:key];
         if (ADLegacyChecked.count > 1024) [ADLegacyChecked removeAllObjects];
@@ -119,9 +123,16 @@ static void ADSyncSwipe(SBIconView *view, NSString *bid) {
 // 真后台🔒/运行指示器同步。只在 setIcon/偏好变化时调用，
 // 绝不挂 layoutSubviews：插件代码在 jinsb 进程，hook 每次调用都是跨进程往返，
 // 桌面滑动时每图标每帧 layout 会把 SpringBoard 主线程堵死。
+// 🔒标签本地缓存：objc_getAssociatedObject 在跨进程模型下是远程调用，
+// 每次 setIcon 同步都读一次，桌面翻页批量复用时全堵在 SpringBoard 主线程。
+// 标签和上次显示状态都按 view 指针存本地，状态没变零远程调用。
+static NSMutableDictionary *ADLockByView;    // view 指针 -> UILabel 代理
+static NSMutableDictionary *ADLockState;     // view 指针 -> @0 无 / @1 🔒 / @2 ●
 static void ADSyncIndicator(SBIconView *view, NSString *bid) {
-    static const void *lockKey = &lockKey;
-    UILabel *lock = objc_getAssociatedObject(view, lockKey);
+    if (!ADLockByView) ADLockByView = [NSMutableDictionary dictionary];
+    if (!ADLockState) ADLockState = [NSMutableDictionary dictionary];
+    NSNumber *viewKey = @((uintptr_t)view);
+    UILabel *lock = ADLockByView[viewKey];
     BOOL showLock = NO, showDot = NO;
     if ([ADFeatureStore hasIndicatorWork] && bid.length) {
         BOOL immortal = [ADFeatureStore boolForKey:ADImmortalEnabled defaultValue:YES] &&
@@ -139,8 +150,11 @@ static void ADSyncIndicator(SBIconView *view, NSString *bid) {
             showDot = app && [[app processState] isRunning];
         }
     }
-    if (!showLock && !showDot) {
-        if (lock) { [lock removeFromSuperview]; objc_setAssociatedObject(view, lockKey, nil, OBJC_ASSOCIATION_ASSIGN); }
+    NSInteger want = showLock ? 1 : showDot ? 2 : 0;
+    if ([ADLockState[viewKey] integerValue] == want && (want == 0 || lock)) return;
+    ADLockState[viewKey] = @(want);
+    if (!want) {
+        if (lock) { [lock removeFromSuperview]; [ADLockByView removeObjectForKey:viewKey]; }
         return;
     }
     BOOL created = NO;
@@ -152,7 +166,7 @@ static void ADSyncIndicator(SBIconView *view, NSString *bid) {
         // 贴左上角，尺寸变化靠 autoresizing，不需要 layout 回调。
         lock.autoresizingMask = UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin;
         [view addSubview:lock];
-        objc_setAssociatedObject(view, lockKey, lock, OBJC_ASSOCIATION_ASSIGN);
+        ADLockByView[viewKey] = lock;
         rl_when_app_gone(lock, @selector(removeFromSuperview), 0);
         created = YES;
     }
@@ -174,6 +188,9 @@ static void ADSyncIconView(SBIconView *view, SBIcon *icon) {
         [last[1] unsignedLongLongValue] == (uintptr_t)icon) return;
     if (synced.count > 512) [synced removeAllObjects];
     synced[key] = @[@(gen), @((uintptr_t)icon)];
+    // 手势关、指示器无活、这个 view 上也没残留手势/🔒：连 bid 都不用查。
+    if (!MLGMAppDataSettings.swipeUpEnabled && ![ADFeatureStore hasIndicatorWork] &&
+        !ADSwipeByView[key] && !ADLockByView[key]) return;
     NSString *bid = ADIconBundleID(icon);
     ADSyncSwipe(view, bid);
     ADSyncIndicator(view, bid);
@@ -255,7 +272,9 @@ static NSString *ADIconWorkSignature(void) {
 %new
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
-    return gesture == self.adSwipeGestureRecognizer;
+    // 本地缓存比对，不读 adSwipeGestureRecognizer 属性（远程调用）。
+    // 翻页时手势状态变化频繁问这里，每问一次跨进程往返就卡一帧。
+    return gesture && ADSwipeByView[@((uintptr_t)self)] == gesture;
 }
 
 %new

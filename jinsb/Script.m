@@ -419,7 +419,7 @@ static BOOL start(NSString *identifier, NSString *script) {
 static BOOL for_this_target(NSDictionary *p) {
     NSString *app = [p[@"app"] isKindOfClass:NSString.class] && [p[@"app"] length] ? p[@"app"] : nil;
 #ifdef RL_APP_ENGINE
-    return [app isEqualToString:inj_target_bundle()];
+    return [app isEqualToString:@"*"] || [app isEqualToString:inj_target_bundle()];
 #else
     return app == nil;
 #endif

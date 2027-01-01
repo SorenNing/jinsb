@@ -226,6 +226,17 @@ typedef NS_ENUM(NSUInteger, POHandlePanIntent) {
     NSUInteger scaledCloseGeneration;
     NSUInteger snapGeneration;
     NSUInteger autoNubGeneration;
+    // scrollViewDidScroll 热路径缓存：插件在 jinsb 进程，每次读远程对象
+    // 属性都是一次跨进程往返；拖动时每帧回调，读 mode/layoutMode/alpha
+    // 再写回去足以把分屏拖卡。mode 与 layoutMode 只在布局/状态变化时刷新。
+    POInteractionMode cachedInteractionMode;
+    BOOL cachedInteractionModeValid;
+    POHandleLayoutMode cachedHandleLayoutMode;
+    CGFloat lastBackdropAlpha;
+    CGRect lastQuickSwitchBackdropFrame;
+    CGSize lastShadowPathSize;
+    CGFloat lastShadowPathRadius;
+    CGFloat lastPanAppliedOffsetX;
     NSString *pendingHostActivationBundleId;
 }
 
@@ -468,6 +479,8 @@ typedef NS_ENUM(NSUInteger, POHandlePanIntent) {
 
 -(void)viewDidLayoutSubviews{
     [super viewDidLayoutSubviews];
+    cachedHandleLayoutMode = self.handle.layoutMode;
+    cachedInteractionModeValid = NO;
 
     if (layingOutPanel) return;
     if (!CGSizeEqualToSize(lastLaidOutSize, self.view.bounds.size)) {
@@ -516,9 +529,15 @@ typedef NS_ENUM(NSUInteger, POHandlePanIntent) {
     contentLayer.cornerRadius = radius;
     CGFloat margin = CONTENT_EDGE_GAP / cardScale;
     shadowView.frame = CGRectInset(keyboardZoomContainer.bounds, -margin, -margin);
-    CGRect card = CGRectInset(shadowView.bounds, margin, margin);
-    shadowView.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:card
-                                                              cornerRadius:radius].CGPath;
+    // shadowPath 每布局重建 = 新 CGPath 跨进程设置；尺寸/圆角没变就别重建
+    if (!CGSizeEqualToSize(lastShadowPathSize, shadowView.bounds.size) ||
+        fabs(lastShadowPathRadius - radius) > 0.01) {
+        lastShadowPathSize = shadowView.bounds.size;
+        lastShadowPathRadius = radius;
+        CGRect card = CGRectInset(shadowView.bounds, margin, margin);
+        shadowView.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:card
+                                                                  cornerRadius:radius].CGPath;
+    }
 }
 
 #pragma mark - Geometry
@@ -618,6 +637,8 @@ typedef NS_ENUM(NSUInteger, POHandlePanIntent) {
 }
 
 -(void)updateInteractionBackdropsAnimated:(BOOL)animated{
+    cachedInteractionModeValid = NO;   // 状态变化走这里，scroll 缓存失效
+    lastBackdropAlpha = -1;
     if (!panelBackdropView || !quickSwitchBackdropView || !scrollView) {
         return;
     }
@@ -2884,6 +2905,7 @@ typedef NS_ENUM(NSUInteger, POHandlePanIntent) {
         }
 
         panelPanStartOffsetX = scrollView.contentOffset.x;
+        lastPanAppliedOffsetX = panelPanStartOffsetX;
         [self removeKeyboardZoomSuspension:POKeyboardZoomSuspensionClosing];
         [self scrollViewWillBeginDragging:scrollView];
         return;
@@ -2903,6 +2925,10 @@ typedef NS_ENUM(NSUInteger, POHandlePanIntent) {
         CGFloat translationX = [recognizer translationInView:self.view].x;
         CGFloat maximumOffset = [self maximumContentOffsetX];
         CGFloat nextOffset = MIN(MAX(0, panelPanStartOffsetX - translationX), maximumOffset);
+        // 触摸 120Hz 回调：位移不到半个点不写 contentOffset，
+        // 少触发一轮 scrollViewDidScroll 跨进程往返，视觉无差。
+        if (fabs(nextOffset - lastPanAppliedOffsetX) < 0.5) return;
+        lastPanAppliedOffsetX = nextOffset;
         [scrollView setContentOffset:CGPointMake(nextOffset, 0) animated:NO];
         return;
     }
@@ -3449,14 +3475,25 @@ typedef NS_ENUM(NSUInteger, POHandlePanIntent) {
     CGRect viewport = sv.bounds;
     CGFloat offset = viewport.origin.x;
     CGFloat progress = POOpenProgress(offset, panelTravel);
-    if (self.handle.layoutMode == POHandleLayoutModeLandscapeFixedBottomLeft) {
+    if (cachedHandleLayoutMode == POHandleLayoutModeLandscapeFixedBottomLeft) {
         [self updateBottomHandleForOffset:offset progress:progress];
     }
-    POInteractionMode mode = [self currentInteractionMode];
+    if (!cachedInteractionModeValid) {
+        cachedInteractionMode = [self currentInteractionMode];
+        cachedInteractionModeValid = YES;
+    }
+    POInteractionMode mode = cachedInteractionMode;
     if (mode == POInteractionModeDrawerModal) {
-        panelBackdropView.alpha = 0.5 * progress;
+        CGFloat alpha = 0.5 * progress;
+        if (fabs(alpha - lastBackdropAlpha) > 0.005) {
+            lastBackdropAlpha = alpha;
+            panelBackdropView.alpha = alpha;
+        }
     } else if (mode == POInteractionModeQuickSwitchModal) {
-        quickSwitchBackdropView.frame = viewport;
+        if (!CGRectEqualToRect(lastQuickSwitchBackdropFrame, viewport)) {
+            lastQuickSwitchBackdropFrame = viewport;
+            quickSwitchBackdropView.frame = viewport;
+        }
     }
     [self updateCardShadowForOffset:offset];
 

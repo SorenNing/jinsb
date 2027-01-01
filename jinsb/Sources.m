@@ -138,7 +138,7 @@ static void ready_made(void) {
             if (have ? sources_compare_versions(p[@"version"], text(have[@"version"])) != NSOrderedDescending : !first) { if (first) [given addObject:identifier]; continue; }
             NSMutableDictionary *m = [p mutableCopy]; m[@"installed"] = @(NSDate.date.timeIntervalSince1970);
             NSData *json = [NSJSONSerialization dataWithJSONObject:m options:0 error:nil]; if (![json writeToFile:installed_path(identifier) atomically:YES]) continue;
-            if (!have) rl_tweak_set(identifier, YES); if (first) [given addObject:identifier];
+            if (!have) rl_tweak_set(identifier, ![p[@"defaultOff"] boolValue]); if (first) [given addObject:identifier];
             rl_log(@"[SOURCES] %@ %@ comes with jinsb", identifier, p[@"version"]);
         }
         [d setObject:given forKey:@"readyMade"];
