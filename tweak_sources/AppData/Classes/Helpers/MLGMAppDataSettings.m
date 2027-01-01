@@ -5,7 +5,8 @@ static BOOL ADSwipeEnabled;
 static BOOL ADMenuEnabled;
 
 NSString *ADLocalizedString(NSString *key) {
-    static NSDictionary<NSString *, NSString *> *strings;
+    static NSDictionary<NSString *, NSString *> *chineseStrings;
+    static NSDictionary<NSString *, NSString *> *englishStrings;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         static const char chinese[] = {
@@ -16,11 +17,20 @@ NSString *ADLocalizedString(NSString *key) {
 #embed "../../Resources/en.lproj/Localizable.strings" suffix(,)
             0
         };
+        chineseStrings = [[NSString stringWithUTF8String:chinese] propertyListFromStringsFileFormat];
+        englishStrings = [[NSString stringWithUTF8String:english] propertyListFromStringsFileFormat];
+    });
+    // 语言设置：ADLanguage = 简体中文 / English / 跟随系统（默认）
+    id language = rl_pref("AppData", "ADLanguage");
+    BOOL useChinese;
+    if ([language isEqual:@"简体中文"] || [language isEqual:@"zh-Hans"]) useChinese = YES;
+    else if ([language isEqual:@"English"] || [language isEqual:@"en"]) useChinese = NO;
+    else {
         NSArray *languages = CFBridgingRelease(CFBundleCopyLocalizationsForPreferences(
             (__bridge CFArrayRef)@[@"en", @"zh-Hans"], (__bridge CFArrayRef)NSLocale.preferredLanguages));
-        const char *source = [languages.firstObject isEqualToString:@"zh-Hans"] ? chinese : english;
-        strings = [[NSString stringWithUTF8String:source] propertyListFromStringsFileFormat];
-    });
+        useChinese = [languages.firstObject isEqualToString:@"zh-Hans"];
+    }
+    NSDictionary *strings = useChinese ? chineseStrings : englishStrings;
     return strings[key] ?: key;
 }
 

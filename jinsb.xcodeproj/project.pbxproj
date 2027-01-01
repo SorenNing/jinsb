@@ -78,7 +78,6 @@
 			);
 			name = "jinsb";
 			packageProductDependencies = (
-				BA1000022F00000100000002 /* Zsign */,
 			);
 			productName = "jinsb";
 			productReference = 008B2D7230A22902003D012B /* jinsb.app */;
@@ -110,7 +109,6 @@
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			packageReferences = (
-				BA1000012F00000100000001 /* XCRemoteSwiftPackageReference "Zsign" */,
 			);
 			productRefGroup = 008B2D7330A22902003D012B /* Products */;
 			projectDirPath = "";
@@ -141,24 +139,7 @@
 		};
 /* End PBXSourcesBuildPhase section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		BA1000012F00000100000001 /* XCRemoteSwiftPackageReference "Zsign" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/khcrysalis/Zsign-Package";
-			requirement = {
-				branch = package;
-				kind = branch;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
 
-/* Begin XCSwiftPackageProductDependency section */
-		BA1000022F00000100000002 /* Zsign */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = BA1000012F00000100000001 /* XCRemoteSwiftPackageReference "Zsign" */;
-			productName = Zsign;
-		};
-/* End XCSwiftPackageProductDependency section */
 
 /* Begin XCBuildConfiguration section */
 		008B2D8B30A22904003D012B /* Debug */ = {

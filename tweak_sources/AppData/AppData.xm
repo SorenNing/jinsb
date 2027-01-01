@@ -2,6 +2,8 @@
 #import "Classes/Controller/ADDataViewController.h"
 #import "Classes/Helpers/ADCustomization.h"
 #import "Classes/Helpers/ADIconManager.h"
+#import "Classes/Helpers/ADFeatureStore.h"
+#import "Classes/Helpers/ADFeatureEngine.h"
 
 static NSArray *ADAppDataShortcutItems(NSArray *items, SBIconView *iconView) {
     if (!MLGMAppDataSettings.forceTouchMenuEnabled) return items;
@@ -241,6 +243,244 @@ BOOL ADEnableIconCustomization(void) {
 
 %end
 
+
+#pragma mark - AppData 2.1.1 功能 hooks（面板外观不变，只补功能）
+
+static NSString *ADBundleIDOfIcon(id icon) {
+    if ([icon respondsToSelector:@selector(applicationBundleID)]) {
+        id bid = [icon applicationBundleID];
+        if ([bid isKindOfClass:NSString.class] && [bid length]) return bid;
+    }
+    return nil;
+}
+static BOOL ADInSet(NSString *bid, NSString *key) {
+    return bid.length && [ADFeatureStore contains:bid inKey:key];
+}
+static NSArray *ADRedirectRulesFor(NSString *bid) {
+    id rules = [ADFeatureStore dictForKey:ADRedirectRules][bid ?: @""];
+    return [rules isKindOfClass:NSArray.class] ? rules : @[];
+}
+static void ADToastIfEnabled(NSString *text) {
+    if ([ADFeatureStore boolForKey:ADImmortalToastEnabled defaultValue:YES])
+        [ADFeatureEngine showToast:text];
+}
+// 打开需验证：Face ID/密码，验证通过后放行一次
+static NSMutableSet *ADAuthPassed;
+static BOOL ADRequireAuth(NSString *bid, dispatch_block_t retry) {
+    if (!ADInSet(bid, ADRequireAuthApps)) return NO;
+    if (!ADAuthPassed) ADAuthPassed = [NSMutableSet set];
+    if ([ADAuthPassed containsObject:bid]) { [ADAuthPassed removeObject:bid]; return NO; }
+    Class ctxClass = NSClassFromString(@"LAContext");
+    if (!ctxClass) return NO;
+    id ctx = [[ctxClass alloc] init];
+    SEL canSel = @selector(canEvaluatePolicy:error:);
+    SEL evalSel = @selector(evaluatePolicy:localizedReason:reply:);
+    if (![ctx respondsToSelector:canSel] || ![ctx respondsToSelector:evalSel]) return NO;
+    // LAPolicyDeviceOwnerAuthentication = 2（生物识别或密码）
+    if (![ctx canEvaluatePolicy:2 error:nil]) return NO;
+    [ctx evaluatePolicy:2 localizedReason:@"打开此应用需要验证" reply:^(BOOL success, NSError *error) {
+        if (success) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [ADAuthPassed addObject:bid];
+                if (retry) retry();
+            });
+        }
+    }];
+    return YES;
+}
+// 点击图标打开前的拦截：禁止打开/重定向被打开/验证。返回 YES 表示已拦截。
+static BOOL ADShouldBlockTap(NSString *bid, dispatch_block_t retry) {
+    if (!bid.length) return NO;
+    if (ADInSet(bid, ADBlockedLaunchApps) || [ADRedirectRulesFor(bid) containsObject:@"blockBeingOpened"]) {
+        ADToastIfEnabled(@"此应用已被禁止打开");
+        return YES;
+    }
+    if (ADRequireAuth(bid, retry)) return YES;
+    return NO;
+}
+
+
+static BOOL ADOffloadInsteadOfUninstall(NSString *bid) {
+    if (!bid.length || ![ADFeatureStore boolForKey:ADOffloadModeEnabled defaultValue:NO]) return NO;
+    Class coord = NSClassFromString(@"IXAppInstallCoordinator");
+    SEL sel = @selector(demoteAppToPlaceholderWithBundleID:forReason:waitForDeletion:completion:);
+    if (!coord || ![coord respondsToSelector:sel]) return NO;
+    [coord demoteAppToPlaceholderWithBundleID:bid forReason:0 waitForDeletion:NO completion:^(NSError *error) {
+        ADToastIfEnabled(error ? @"卸载保留数据失败" : @"已卸载应用，数据保留");
+    }];
+    return YES;
+}
+
+%group FEATURE_HOOKS
+
+%hook SBIconView
+- (void)_handleTap {
+    NSString *bid = ADBundleIDOfIcon(self.icon);
+    __weak SBIconView *weakSelf = self;
+    if (ADShouldBlockTap(bid, ^{ [weakSelf _handleTap]; })) return;
+    %orig;
+}
+- (void)layoutSubviews {
+    %orig;
+    // 运行指示器 + 真后台指示器：图标右下角小圆点
+    static const NSInteger dotTag = 0xAD01;
+    UIView *dot = [self viewWithTag:dotTag];
+    NSString *bid = ADBundleIDOfIcon(self.icon);
+    BOOL immortal = bid.length && [ADFeatureStore boolForKey:ADImmortalEnabled defaultValue:YES] &&
+        (ADInSet(bid, ADImmortalLockedApps) || ADInSet(bid, ADImmortalForegroundApps));
+    BOOL showImmortal = immortal && [ADFeatureStore boolForKey:ADImmortalIndicatorEnabled defaultValue:YES];
+    BOOL showLock = immortal && [ADFeatureStore boolForKey:ADImmortalLockIndicatorEnabled defaultValue:YES];
+    BOOL running = NO;
+    if (bid.length && [ADFeatureStore boolForKey:RunningIndicatorEnabled defaultValue:NO]) {
+        id app = [[NSClassFromString(@"SBApplicationController") sharedInstance] applicationWithBundleIdentifier:bid];
+        running = app && [[app processState] isRunning];
+    }
+    if (!showImmortal && !running) { [dot removeFromSuperview]; return; }
+    if (!dot) {
+        dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 8)];
+        dot.tag = dotTag;
+        dot.layer.cornerRadius = 4;
+        dot.userInteractionEnabled = NO;
+        [self addSubview:dot];
+        rl_when_app_gone(dot, @selector(removeFromSuperview), 0);
+    }
+    NSString *hex = [ADFeatureStore stringForKey:RunningIndicatorColor];
+    dot.backgroundColor = showLock ? UIColor.systemOrangeColor
+        : (hex.length ? UIColor.systemGreenColor : UIColor.systemGreenColor);
+    dot.frame = CGRectMake(self.bounds.size.width - 14, self.bounds.size.height - 22, 8, 8);
+}
+%end
+
+%hook SBHIconManager
+- (void)uninstallIcon:(id)icon {
+    if (ADInSet(ADBundleIDOfIcon(icon), ADBlockedUninstallApps)) { ADToastIfEnabled(@"此应用已被禁止卸载"); return; }
+    if (ADOffloadInsteadOfUninstall(ADBundleIDOfIcon(icon))) return;
+    %orig;
+}
+- (void)uninstallIcon:(id)icon animate:(BOOL)animate {
+    if (ADInSet(ADBundleIDOfIcon(icon), ADBlockedUninstallApps)) { ADToastIfEnabled(@"此应用已被禁止卸载"); return; }
+    if (ADOffloadInsteadOfUninstall(ADBundleIDOfIcon(icon))) return;
+    %orig;
+}
+- (void)uninstallIcon:(id)icon animate:(BOOL)animate completion:(id)completion {
+    if (ADInSet(ADBundleIDOfIcon(icon), ADBlockedUninstallApps)) {
+        ADToastIfEnabled(@"此应用已被禁止卸载");
+        if (completion) ((void (^)(void))completion)();
+        return;
+    }
+    %orig;
+}
+%end
+
+%hook SBLeafIcon
+- (BOOL)isUninstallSupported {
+    if (ADInSet(ADBundleIDOfIcon(self), ADBlockedUninstallApps)) return NO;
+    return %orig;
+}
+%end
+
+%hook SBHIconModel
+- (BOOL)isIconVisible:(id)icon {
+    if (ADInSet(ADBundleIDOfIcon(icon), ADHiddenApps)) return NO;
+    return %orig;
+}
+- (id)visibleIconIdentifiers {
+    id ids = %orig;
+    NSSet *hidden = [ADFeatureStore setForKey:ADHiddenApps];
+    if (!hidden.count || ![ids isKindOfClass:NSSet.class]) return ids;
+    NSMutableSet *visible = [ids mutableCopy];
+    [visible minusSet:hidden];
+    return visible;
+}
+%end
+
+%hook SBIconController
+- (BOOL)isIconVisibleForBundleIdentifier:(NSString *)bid {
+    if (ADInSet(bid, ADHiddenApps)) return NO;
+    return %orig;
+}
+%end
+
+%hook SBApplication
+- (id)badgeValue {
+    NSString *bid = [self respondsToSelector:@selector(bundleIdentifier)] ? [self bundleIdentifier] : nil;
+    id custom = bid.length ? [ADFeatureStore dictForKey:ADCustomBadges][bid] : nil;
+    if ([custom isKindOfClass:NSNumber.class]) {
+        return [custom integerValue] > 0 ? custom : nil;
+    }
+    return %orig;
+}
+- (void)setBadgeValue:(id)value {
+    NSString *bid = [self respondsToSelector:@selector(bundleIdentifier)] ? [self bundleIdentifier] : nil;
+    if (bid.length && [value isKindOfClass:NSNumber.class])
+        [ADFeatureStore setDictValue:value forKey:ADRealBadges bundleID:bid];
+    %orig;
+}
+%end
+
+%hook SBNCAlertingController
+- (BOOL)alertOnPresentationForNotificationRequest:(id)request presentingDestination:(id)destination {
+    NSString *bid = nil;
+    @try {
+        id section = [request respondsToSelector:@selector(sectionIdentifier)] ? [request sectionIdentifier] : nil;
+        if ([section isKindOfClass:NSString.class]) bid = section;
+    } @catch (id e) {}
+    if (ADInSet(bid, ADBlockedNotifications)) return NO;
+    if (ADInSet(bid, ADMutedNotifications)) return NO;
+    return %orig;
+}
+%end
+
+%hook SBFluidSwitcherViewController
+- (void)didSelectContainer:(id)container modifierFlags:(long long)flags {
+    NSString *bid = nil;
+    @try {
+        id layout = [container respondsToSelector:@selector(appLayout)] ? [container appLayout] : nil;
+        id roles = [layout respondsToSelector:@selector(rolesToLayoutItemsMap)] ? [layout rolesToLayoutItemsMap] : nil;
+        for (id item in [roles allValues]) {
+            if ([item respondsToSelector:@selector(bundleIdentifier)]) { bid = [item bundleIdentifier]; break; }
+        }
+    } @catch (id e) {}
+    if (bid.length && ADShouldBlockTap(bid, nil)) return;
+    %orig;
+}
+%end
+
+%hook SpringBoard
+- (void)frontDisplayDidChange:(id)display {
+    %orig;
+    [ADFeatureEngine refresh];
+}
+- (BOOL)launchApplicationWithIdentifier:(NSString *)bid suspended:(BOOL)suspended {
+    // 重定向拦截：当前前台应用设了规则时，禁止它打开其他应用/App Store/Safari
+    @try {
+        id front = [self respondsToSelector:@selector(_accessibilityFrontMostApplication)]
+            ? [self _accessibilityFrontMostApplication] : nil;
+        NSString *frontID = [front respondsToSelector:@selector(bundleIdentifier)] ? [front bundleIdentifier] : nil;
+        if (frontID.length && bid.length && ![frontID isEqualToString:bid]) {
+            NSArray *rules = ADRedirectRulesFor(frontID);
+            BOOL isStore = [bid isEqualToString:@"com.apple.AppStore"];
+            BOOL isSafari = [bid isEqualToString:@"com.apple.mobilesafari"];
+            if ([rules containsObject:@"blockOpeningOthers"] ||
+                (isStore && [rules containsObject:@"blockAppStore"]) ||
+                (isSafari && [rules containsObject:@"blockSafari"])) {
+                ADToastIfEnabled(@"已拦截此应用打开其他应用");
+                return NO;
+            }
+            id custom = [ADFeatureStore dictForKey:CustomBlockedApplications][frontID];
+            if ([custom isKindOfClass:NSArray.class] && [custom containsObject:bid]) {
+                ADToastIfEnabled(@"已拦截此应用打开该应用");
+                return NO;
+            }
+        }
+    } @catch (id e) {}
+    if (ADInSet(bid, ADBlockedLaunchApps)) { ADToastIfEnabled(@"此应用已被禁止打开"); return NO; }
+    return %orig;
+}
+%end
+
+%end
+
 %ctor {
     [ADCustomization reload];
     if ([ADCustomization hasNames]) ADEnableNameCustomization();
@@ -251,6 +491,9 @@ BOOL ADEnableIconCustomization(void) {
         ADRefreshVisibleSwipes();
     }];
     %init(SHARED_HOOKS);
+    [ADFeatureStore reload];
+    [ADFeatureEngine start];
+    %init(FEATURE_HOOKS);
     dispatch_async(dispatch_get_main_queue(), ^{
         if (MLGMAppDataSettings.swipeUpEnabled) ADRefreshVisibleSwipes();
         [ADIconManager refreshCustomizations];

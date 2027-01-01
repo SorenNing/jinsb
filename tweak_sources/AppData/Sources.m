@@ -20,3 +20,7 @@
 #import "Classes/Controller/DataSource/ADMoreDataSource.m"
 #import "Classes/Controller/ADVersionListView.m"
 #import "Classes/Controller/ADDataViewController.m"
+#import "Classes/Helpers/ADFeatureStore.m"
+#import "Classes/Helpers/ADFeatureEngine.m"
+#import "Classes/Controller/DataSource/ADFeaturesDataSource.m"
+#import "Classes/Controller/ADSettingsViewController.m"

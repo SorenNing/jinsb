@@ -8,7 +8,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>白巨魔页在本机开本地服务器安装你签名好的应用；也会读取局域网电脑上的插件源。</string>
+	<string>读取局域网电脑上的插件源。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

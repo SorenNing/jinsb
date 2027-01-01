@@ -6,7 +6,6 @@
 #import "Prefs.h"
 #import "Sources.h"
 #import "AppInject.h"
-#import "BaimoViewController.h"
 
 @interface SceneDelegate ()
 
@@ -29,9 +28,7 @@
     sources.tabBarItem = [[UITabBarItem alloc] initWithTitle:T(@"Sources") image:[UIImage systemImageNamed:@"shippingbox"] tag:2];
     UINavigationController *apps = [[UINavigationController alloc] initWithRootViewController:[AppsViewController new]];
     apps.tabBarItem = [[UITabBarItem alloc] initWithTitle:T(@"Apps") image:[UIImage systemImageNamed:@"app.badge.checkmark"] tag:3];
-    UINavigationController *baimo = [[UINavigationController alloc] initWithRootViewController:[BaimoViewController new]];
-    baimo.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"白巨魔" image:[UIImage systemImageNamed:@"signature"] tag:4];
-    UITabBarController *tabs = [UITabBarController new]; tabs.viewControllers = @[log, tweaks, apps, sources, baimo];
+    UITabBarController *tabs = [UITabBarController new]; tabs.viewControllers = @[log, tweaks, apps, sources];
     if ([NSProcessInfo.processInfo.arguments containsObject:@"tab=apps"]) tabs.selectedIndex = 2;
     if ([NSProcessInfo.processInfo.arguments containsObject:@"tab=tweaks"]) tabs.selectedIndex = 1;
     if ([NSProcessInfo.processInfo.arguments containsObject:@"tab=sources"]) tabs.selectedIndex = 3;

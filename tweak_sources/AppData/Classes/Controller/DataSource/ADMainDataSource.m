@@ -12,6 +12,7 @@
 #import "Classes/Controller/Cells/ADActionsBarView.h"
 #import "Classes/Controller/Cells/ADTitleSectionHeaderView.h"
 #import "Classes/Helpers/MLGMAppDataSettings.h"
+#import "Classes/Controller/ADSettingsViewController.h"
 
 @interface ADMainDataSource ()
 @property (nonatomic, strong) ADActionsBarView *actionsBar;
@@ -56,7 +57,7 @@
     } else if ([self isAppGroupsSection:section]) {
         return self.appData.appGroups.count;
     } else if ([self isManageSection:section]) {
-        return 2;
+        return 3;
     }
     return 0;
 }
@@ -266,6 +267,19 @@
                 [ADAppearance applyStylesToCell:cell];
             }
             return cell;
+        } else if (indexPath.row == 2) {
+            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"FeaturesCellIdentifier"];
+            if (!cell) {
+                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"FeaturesCellIdentifier"];
+                cell.backgroundColor = [UIColor clearColor];
+                cell.accessoryView = [ADAppearance.sharedInstance tableCellChevronImageView];
+                cell.textLabel.text = @"功能与设置";
+                cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+                cell.imageView.image = [UIImage systemImageNamed:@"slider.horizontal.3" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19]];
+                cell.imageView.tintColor = ADAppearance.sharedInstance.secondaryTextColor;
+                [ADAppearance applyStylesToCell:cell];
+            }
+            return cell;
         }
     }
     return nil;
@@ -350,6 +364,12 @@
     if ([self isManageSection:indexPath.section]) {
         if (indexPath.row == 1) {
             [self.dataViewController switchTableViews];
+        } else if (indexPath.row == 2) {
+            ADSettingsViewController *settings = [[ADSettingsViewController alloc]
+                initWithBundleID:self.appData.bundleIdentifier appName:self.appData.name];
+            UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settings];
+            nav.modalPresentationStyle = UIModalPresentationPageSheet;
+            [self.dataViewController presentViewController:nav animated:YES completion:nil];
         }
     } else if ([self isContainersSection:indexPath.section] || [self isAppGroupsSection:indexPath.section]) {
         [ADHelper openDirectoryAtURL:[self directoryURLForIndexPath:indexPath] fromController:self.dataViewController];
