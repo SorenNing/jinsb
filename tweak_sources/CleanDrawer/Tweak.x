@@ -93,6 +93,7 @@ static CGRect CDStripFrame(BOOL left) {
 @property (nonatomic, strong) NSArray *dockCache;
 @property (nonatomic) NSTimeInterval dockCacheAt;
 - (void)installStrips;
+- (NSArray<NSString *> *)dockApps;
 - (void)launchBundle:(NSString *)bid;
 - (void)launchFullScreen:(NSString *)bid;
 - (void)dismissAnimated;
@@ -403,6 +404,7 @@ static CDDrawer *gDrawer;
 
 - (void)beginFromLeft:(BOOL)left {
     if (self.showing || [self isLocked]) return;
+    self.generation++;
     self.activeLeft = left;
     self.selectedIndex = NSNotFound;
     [self constructDrawer];
@@ -431,10 +433,16 @@ static CDDrawer *gDrawer;
             [self updatePoint:p];
             break;
         }
-        case UIGestureRecognizerStateChanged:
-            if (!self.showing) [self beginFromLeft:left];
+        case UIGestureRecognizerStateChanged: {
+            if (!self.showing) {   // only a clear inward swipe opens, not edge scrolling
+                CGPoint t = [pan translationInView:nil];
+                CGFloat inward = left ? t.x : -t.x;
+                if (inward < 12 || inward < fabs(t.y)) return;
+                [self beginFromLeft:left];
+            }
             if (self.activeLeft == left) [self updatePoint:p];
             break;
+        }
         case UIGestureRecognizerStateEnded: {
             if (!self.showing || self.activeLeft != left) return;
             [self updatePoint:p];
@@ -543,7 +551,12 @@ static CDDrawer *gDrawer;
     self.tracking = NO;
     self.showing = NO;
     [self selectIndex:NSNotFound];
-    NSUInteger token = self.generation;
+    NSUInteger token = ++self.generation;   // a reopen during fade-out must not be killed by it
+    // Safety: never leave the fullscreen window up swallowing every touch.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!self.showing && token == self.generation) [self dismissImmediately];
+    });
     [UIView animateWithDuration:.25 delay:0
         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
         animations:^{ self.blur.alpha = 0; self.backdrop.alpha = 0;
@@ -572,8 +585,15 @@ static CDDrawer *gDrawer;
 
 - (void)start {
     [self installStrips];
+    // Pre-warm the stock-dock fallback on the tweak queue so first open does
+    // not sweep SpringBoard on the real main thread (gesture callback).
+    dispatch_async(dispatch_get_main_queue(), ^{ [gDrawer dockApps]; });
     rl_pref_changed("CleanDrawer", ^{
-        [gDrawer dismissImmediately];   // settings apply at once, like the original reload
+        // rl_pref_changed runs on the tweak queue; the drawer UI lives on the
+        // real main thread with the gesture callbacks - hop there (local only).
+        [NSOperationQueue.mainQueue addOperationWithBlock:^{
+            [gDrawer dismissImmediately];   // settings apply at once, like the original reload
+        }];
     });
     rl_log(@"[CleanDrawer] started");
 }

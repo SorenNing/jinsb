@@ -182,7 +182,7 @@ static IPDDock *gDock;
     w.frame = frame;
     w.windowLevel = level;
     w.backgroundColor = UIColor.clearColor;
-    w.hidden = NO;
+    w.hidden = YES;   // callers unhide explicitly; never flash/swallow touches empty
     return w;
 }
 
@@ -213,15 +213,20 @@ static IPDDock *gDock;
         b.imageView.clipsToBounds = YES;
         b.accessibilityLabel = entry[@"bid"];
     }
-    b.tag = (NSInteger)self.buttonEntries.count;
-    [self.buttonEntries addObject:entry];
+    @synchronized (self) {
+        b.tag = (NSInteger)self.buttonEntries.count;
+        [self.buttonEntries addObject:entry];
+    }
     [b addTarget:self action:@selector(tapEntry:) forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
 
 - (void)tapEntry:(UIButton *)sender {
-    NSDictionary *entry = sender.tag < (NSInteger)self.buttonEntries.count
-        ? self.buttonEntries[sender.tag] : nil;
+    NSDictionary *entry;
+    @synchronized (self) {   // rebuild can run on the tweak queue (pref change)
+        entry = sender.tag >= 0 && sender.tag < (NSInteger)self.buttonEntries.count
+            ? self.buttonEntries[sender.tag] : nil;
+    }
     if (entry[@"folder"]) { [self toggleFolderBar:entry]; return; }
     [self launch:entry[@"bid"]];
 }
@@ -286,7 +291,7 @@ static IPDDock *gDock;
     [self.folderBar removeFromSuperview]; self.folderBar = nil;
     self.folderWindow.hidden = YES;
     [self.platter removeFromSuperview];
-    [self.buttonEntries removeAllObjects];
+    @synchronized (self) { [self.buttonEntries removeAllObjects]; }
 
     NSArray *main = self.entries, *recent = [self recentEntries];
     NSInteger style = rl_pref_choice("iPadDock", "style");   // 0 iPad 1 square 2 rounded 3 traditional
