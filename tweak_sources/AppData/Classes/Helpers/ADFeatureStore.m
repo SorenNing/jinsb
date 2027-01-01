@@ -6,6 +6,7 @@
 
 extern id rl_pref(const char *, const char *);
 extern void prefs_store(NSString *, NSString *, id);
+extern void prefs_set(NSString *, NSString *, id);
 
 NSString *const ADImmortalLockedApps = @"ADImmortalLockedApps";
 NSString *const ADImmortalForegroundApps = @"ADImmortalForegroundApps";
@@ -256,7 +257,10 @@ static BOOL ADIsPlistValue(id value) {
         if (enabled) [set addObject:bundleID];
         else [set removeObject:bundleID];
         ADSets[key] = [set copy];
-        ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key,
+        ADUpdateWorkFlagsLocked();
+        // 必须 prefs_set 通知：面板里关真后台/移出名单走这里，prefs_store 只存
+        // 不通知，rl_pref_changed 不触发，图标🔒同步不跑、关了还一直挂着。
+        prefs_set(@"AppData", key,
                     set.count ? [set.allObjects sortedArrayUsingSelector:@selector(compare:)] : nil);
     }
 }
@@ -277,7 +281,7 @@ static BOOL ADIsPlistValue(id value) {
     @synchronized (self) {
         [self ensureLoadedLocked];
         ADBools[key] = @(value);
-        ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key, @(value));
+        ADUpdateWorkFlagsLocked(); prefs_set(@"AppData", key, @(value)); // 通知图标同步，见上
     }
 }
 
@@ -295,7 +299,7 @@ static BOOL ADIsPlistValue(id value) {
         [self ensureLoadedLocked];
         if (value) ADStrings[key] = [value copy];
         else [ADStrings removeObjectForKey:key];
-        ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key, value);
+        ADUpdateWorkFlagsLocked(); prefs_set(@"AppData", key, value);
     }
 }
 
@@ -314,10 +318,10 @@ static BOOL ADIsPlistValue(id value) {
         if (array) {
             NSArray<NSString *> *valid = ADValidatedStringArray(array);
             ADArrays[key] = valid;
-            ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key, valid);
+            ADUpdateWorkFlagsLocked(); prefs_set(@"AppData", key, valid);
         } else {
             [ADArrays removeObjectForKey:key];
-            ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key, nil);
+            ADUpdateWorkFlagsLocked(); prefs_set(@"AppData", key, nil);
         }
     }
 }
@@ -342,7 +346,7 @@ static BOOL ADIsPlistValue(id value) {
         if (value) dict[bundleID] = value;
         else [dict removeObjectForKey:bundleID];
         ADDicts[key] = [dict copy];
-        ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key, dict.count ? dict : nil);
+        ADUpdateWorkFlagsLocked(); prefs_store(@"AppData", key, dict.count ? dict : nil); // 角标热路径只存不通知
     }
 }
 
