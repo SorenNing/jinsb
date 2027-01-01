@@ -58,7 +58,7 @@ static UIView *ADToastView;
         ADTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
         if (!ADTimer) return;
         dispatch_source_set_timer(ADTimer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
-                                  2 * NSEC_PER_SEC, 500 * NSEC_PER_MSEC);
+                                  4 * NSEC_PER_SEC, NSEC_PER_SEC);
         dispatch_source_set_event_handler(ADTimer, ^{
             [ADFeatureEngine tick];
         });

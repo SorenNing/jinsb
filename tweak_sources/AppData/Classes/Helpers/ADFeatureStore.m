@@ -103,6 +103,7 @@ static NSMutableDictionary<NSString *, NSString *> *ADStrings;
 static NSMutableDictionary<NSString *, NSArray<NSString *> *> *ADArrays;
 static _Atomic BOOL ADLoadedFlag;
 static _Atomic BOOL ADIndicatorWorkFlag;
+static _Atomic BOOL ADImmortalAppsFlag;
 static _Atomic BOOL ADEngineWorkFlag;
 static _Atomic BOOL ADHiddenAppsFlag;
 static _Atomic BOOL ADCustomBadgesFlag;
@@ -114,6 +115,7 @@ static void ADUpdateWorkFlagsLocked(void) {
     BOOL runningOn = ADBools[RunningIndicatorEnabled] ? ADBools[RunningIndicatorEnabled].boolValue : NO;
     BOOL immortalApps = ADSets[ADImmortalLockedApps].count || ADSets[ADImmortalForegroundApps].count;
     ADIndicatorWorkFlag = runningOn || (immortalOn && indicatorOn && immortalApps);
+    ADImmortalAppsFlag = immortalOn && immortalApps;
     ADEngineWorkFlag = (immortalOn && immortalApps) ||
         ADSets[ADKeepAwakeApps].count || ADSets[ADMutedLaunchApps].count ||
         ADSets[ADAutoClearCacheApps].count || ADDicts[ADAppBrightness].count;
@@ -217,6 +219,11 @@ static BOOL ADIsPlistValue(id value) {
 + (BOOL)hasIndicatorWork {
     if (!ADLoadedFlag) [self reload];
     return ADIndicatorWorkFlag;
+}
+
++ (BOOL)hasImmortalApps {
+    if (!ADLoadedFlag) [self reload];
+    return ADImmortalAppsFlag;
 }
 
 + (BOOL)hasEngineWork {

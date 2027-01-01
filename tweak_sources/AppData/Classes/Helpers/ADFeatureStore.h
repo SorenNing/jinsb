@@ -61,6 +61,7 @@ extern NSString *const ADFeatureListItems;
 + (void)reload;
 /// 热路径早退标志（原子读、零锁）：指示器/引擎无活时 layout/轮询直接跳过。
 + (BOOL)hasIndicatorWork;
++ (BOOL)hasImmortalApps;
 + (BOOL)hasEngineWork;
 + (BOOL)hasHiddenApps;
 + (BOOL)hasCustomBadges;

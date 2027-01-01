@@ -38,19 +38,30 @@ static BOOL ADIsAppIcon(SBIcon *icon) {
 }
 
 // 图标容器随桌面复用，内部图片视图可能被替换。
+// 偏好代数：偏好一变就 +1，图标同步去重靠它判断要不要重跑。
+static _Atomic unsigned ADPrefGeneration;
+static BOOL ADIconWorkActive;   // 上次全量刷新时手势/指示器是否在工作
+
 static void ADSyncSwipe(SBIconView *view) {
-    UIPanGestureRecognizer *swipe = view.adSwipeGestureRecognizer;
-    // layoutSubviews 高频调用：手势已挂好直接返回，不查偏好不查图标类型。
-    // 开关变化由 ADRefreshVisibleSwipes 全量同步处理。
+    UISwipeGestureRecognizer *swipe = view.adSwipeGestureRecognizer;
+    // 旧版注入留下的 Pan 手势必须换掉，否则逐帧回调还在。
+    if (swipe && ![swipe isKindOfClass:UISwipeGestureRecognizer.class]) {
+        if (swipe.view) [view removeGestureRecognizer:swipe];
+        swipe = nil; view.adSwipeGestureRecognizer = nil;
+    }
     if (swipe && swipe.view == view && swipe.enabled) return;
     if (!MLGMAppDataSettings.swipeUpEnabled || !ADIsAppIcon(view.icon)) {
         if (swipe.view) [view removeGestureRecognizer:swipe];
         return;
     }
-    if (swipe.view == view && swipe.enabled) return;
     if (!swipe) {
-        // Pan + 阈值触发：慢滑/短滑也能认，不像离散 Swipe 必须快速 flick。
-        swipe = [[UIPanGestureRecognizer alloc] initWithTarget:view action:@selector(appDataDidSwipeUp:)];
+        // 必须用离散 Swipe，不能用 Pan：Pan 的 action/delegate 在手指滑动的
+        // 每一帧（120Hz 触摸移动）都跨进程回调 jinsb，桌面左右滑动时手指
+        // 压着图标，每帧十来次远程调用堵住 SpringBoard 主线程，又卡又烫。
+        // Swipe 只在识别成功那一下回调一次；方向向上与左右翻页不冲突，
+        // simultaneous delegate 保证不被翻页/长按手势吞掉。
+        swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:view action:@selector(appDataDidSwipeUp:)];
+        swipe.direction = UISwipeGestureRecognizerDirectionUp;
         swipe.cancelsTouchesInView = NO;
         swipe.delegate = (id)view;
         view.adSwipeGestureRecognizer = swipe;
@@ -105,6 +116,19 @@ static void ADSyncIndicator(SBIconView *view) {
 }
 
 static void ADSyncIconView(SBIconView *view) {
+    // setIcon:/setIcon:animated:/didMoveToWindow 常在同一瞬间连发三次，
+    // 每次同步都有远程调用（swipe.view/enabled 等）。本地按代理指针去重：
+    // 同一代偏好下 0.5 秒内同步过就跳过，偏好变化代数 +1 立刻重跑，
+    // 🔒开关即时生效不受影响。
+    static NSMutableDictionary *synced;   // view 指针 -> @[代数, 时间]
+    if (!synced) synced = [NSMutableDictionary dictionary];
+    NSNumber *key = @((uintptr_t)view);
+    NSArray *last = synced[key];
+    double now = CFAbsoluteTimeGetCurrent();
+    unsigned gen = ADPrefGeneration;
+    if (last && [last[0] unsignedIntValue] == gen && now - [last[1] doubleValue] < 0.5) return;
+    if (synced.count > 512) [synced removeAllObjects];
+    synced[key] = @[@(gen), @(now)];
     ADSyncSwipe(view);
     ADSyncIndicator(view);
 }
@@ -120,6 +144,12 @@ static void ADSyncListSwipes(UIView *list, Class iconClass, NSHashTable *seen) {
 
 // 单次查找最多返回 64 个视图，满额时按桌面分页补全。
 static void ADRefreshVisibleSwipesNow(void) {
+    // 手势关、指示器无活、且上次也 inactive：不用扫整个视图树
+    // （rl_find_views 是跨进程遍历 SpringBoard 全部窗口，很贵）。
+    // 从 active 变 inactive 的那一次仍要扫，把残留手势/🔒清掉。
+    BOOL active = MLGMAppDataSettings.swipeUpEnabled || [ADFeatureStore hasIndicatorWork];
+    if (!active && !ADIconWorkActive) return;
+    ADIconWorkActive = active;
     NSArray *views = rl_find_views("SBIconView");
     for (SBIconView *view in views) ADSyncIconView(view);
     if (views.count < 64) return;
@@ -142,7 +172,7 @@ static void ADRefreshVisibleSwipes(void) {
 
 %hook SBIconView
 
-%property (nonatomic, retain) UIPanGestureRecognizer *adSwipeGestureRecognizer;
+%property (nonatomic, retain) UISwipeGestureRecognizer *adSwipeGestureRecognizer;
 
 - (void)didMoveToWindow {
     %orig;
@@ -168,19 +198,10 @@ static void ADRefreshVisibleSwipes(void) {
 }
 
 %new
-- (void)appDataDidSwipeUp:(UIPanGestureRecognizer *)gesture {
-    static const void *firedKey = &firedKey;
-    if (gesture.state == UIGestureRecognizerStateBegan) {
-        objc_setAssociatedObject(gesture, firedKey, nil, OBJC_ASSOCIATION_ASSIGN);
-        return;
-    }
-    if (gesture.state != UIGestureRecognizerStateChanged) return;
-    if (objc_getAssociatedObject(gesture, firedKey)) return;
-    CGPoint move = [gesture translationInView:self];
-    if (move.y > -28 || fabs(move.y) < fabs(move.x) * 1.2) return;
+- (void)appDataDidSwipeUp:(UISwipeGestureRecognizer *)gesture {
+    // 离散手势只回调一次，这里不再做逐帧判断。
     if (!MLGMAppDataSettings.swipeUpEnabled || !self.window || !ADIsAppIcon(self.icon)) return;
     if ([self respondsToSelector:@selector(isEditing)] && [(id)self isEditing]) return;
-    objc_setAssociatedObject(gesture, firedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [ADDataViewController presentControllerFromSBIconView:self];
 }
 
@@ -445,9 +466,7 @@ static BOOL ADContainerIsImmortal(id container) {
 // 原版同款），卡片直接不可杀、上滑弹回。两道都靠 ADBundleIDsOfContainer
 // 取 bid，上一轮取不到 bid 才是真机无效的根因。
 - (void)killContainer:(id)container forReason:(long long)reason {
-    NSArray *bids = ADBundleIDsOfContainer(container);
-    NSLog(@"[AppData] killContainer reason=%lld bids=%@", reason, bids);
-    if (ADContainerIsImmortal(container)) {
+    if ([ADFeatureStore hasImmortalApps] && ADContainerIsImmortal(container)) {
         ADToastIfEnabled(@"真后台锁定中，后台卡片清不掉");
         return;
     }
@@ -460,8 +479,9 @@ static BOOL ADContainerIsImmortal(id container) {
 // 只在名单命中时改 NO，其余原样透传；关掉真后台后下一次 setKillable
 // 恢复 YES，不残留。
 - (void)setKillable:(BOOL)killable {
-    if (killable && ADContainerIsImmortal(self)) {
-        NSLog(@"[AppData] setKillable:NO bids=%@", ADBundleIDsOfContainer(self));
+    // 没开真后台名单时直接透传：ADBundleIDsOfContainer 要跨进程遍历
+    // appLayout 全部条目，每个后台卡片创建都跑一遍纯属浪费。
+    if (killable && [ADFeatureStore hasImmortalApps] && ADContainerIsImmortal(self)) {
         %orig(NO);
         return;
     }
@@ -600,6 +620,7 @@ static void ADEnableConditionalHooks(void) {
         [ADDataViewController refreshAppearance];
     } swipeUpdate:^{
         // 任意 AppData 偏好变化都走这里：补装条件 hook + 同步可见图标（手势/🔒）。
+        ADPrefGeneration++;
         ADEnableConditionalHooks();
         ADRefreshVisibleSwipes();
     }];
