@@ -360,16 +360,49 @@ static BOOL ADOffloadInsteadOfUninstall(NSString *bid) {
     return YES;
 }
 
-static NSString *ADBundleIDOfContainer(id container) {
-    NSString *bid = nil;
+// 后台卡片容器 -> 全部 bundle id。
+// iOS 16+ SBAppLayout 的结构变了：itemsToLayoutAttributesMap 的 key 才是
+// SBDisplayItem（带 bundleIdentifier），旧的 rolesToLayoutItemsMap 在新系统
+// 取不到值。上一轮只查 roles 图，bid 恒为 nil，killContainer 拦截永远
+// 不命中，真机上滑照样清掉（Immortalizer 原版也是 iOS16+ 改查新图）。
+static NSArray *ADBundleIDsOfContainer(id container) {
+    NSMutableArray *bids = [NSMutableArray array];
     @try {
         id layout = [container respondsToSelector:@selector(appLayout)] ? [container performSelector:@selector(appLayout)] : nil;
+        NSMutableArray *items = [NSMutableArray array];
+        // iOS 16+：key 是 SBDisplayItem，value 是布局属性（保险起见都扫）
+        id map = [layout respondsToSelector:@selector(itemsToLayoutAttributesMap)] ? [layout performSelector:@selector(itemsToLayoutAttributesMap)] : nil;
+        if ([map isKindOfClass:NSDictionary.class]) {
+            [items addObjectsFromArray:[map allKeys]];
+            [items addObjectsFromArray:[map allValues]];
+        }
+        // 旧系统：rolesToLayoutItemsMap 的 value 是 SBDisplayItem
         id roles = [layout respondsToSelector:@selector(rolesToLayoutItemsMap)] ? [layout performSelector:@selector(rolesToLayoutItemsMap)] : nil;
-        for (id item in [roles allValues]) {
-            if ([item respondsToSelector:@selector(bundleIdentifier)]) { bid = [item bundleIdentifier]; break; }
+        if ([roles isKindOfClass:NSDictionary.class]) [items addObjectsFromArray:[roles allValues]];
+        // 兜底：allItems / 容器自身
+        id all = [layout respondsToSelector:@selector(allItems)] ? [layout performSelector:@selector(allItems)] : nil;
+        if ([all isKindOfClass:NSArray.class]) [items addObjectsFromArray:all];
+        [items addObject:container ?: NSNull.null];
+        for (id item in items) {
+            if (![item respondsToSelector:@selector(bundleIdentifier)]) continue;
+            id bid = [item bundleIdentifier];
+            if ([bid isKindOfClass:NSString.class] && [bid length] && ![bids containsObject:bid])
+                [bids addObject:bid];
         }
     } @catch (id e) {}
-    return bid;
+    return bids;
+}
+static NSString *ADBundleIDOfContainer(id container) {
+    return ADBundleIDsOfContainer(container).firstObject;
+}
+static BOOL ADIsImmortalBid(NSString *bid) {
+    return bid.length && [ADFeatureStore boolForKey:ADImmortalEnabled defaultValue:YES] &&
+        (ADInSet(bid, ADImmortalLockedApps) || ADInSet(bid, ADImmortalForegroundApps));
+}
+static BOOL ADContainerIsImmortal(id container) {
+    for (NSString *bid in ADBundleIDsOfContainer(container))
+        if (ADIsImmortalBid(bid)) return YES;
+    return NO;
 }
 
 
@@ -406,13 +439,30 @@ static NSString *ADBundleIDOfContainer(id container) {
     if (bid.length && ADShouldBlockTap(bid, nil)) return;
     %orig;
 }
-// 真后台：后台卡片上滑清不掉（锁定/前台名单）。killContainer:forReason:
-// 是 iOS 16+ 多任务上滑杀卡的入口；真机若仍能清掉，说明入口已改名，需日志核对。
+// 真后台：后台卡片上滑清不掉（锁定/前台名单），第二道拦截。
+// killContainer:forReason: 是多任务上滑杀卡入口（iOS 17 头文件仍在）；
+// 第一道是下面 SBFluidSwitcherItemContainer setKillable:（Immortalizer
+// 原版同款），卡片直接不可杀、上滑弹回。两道都靠 ADBundleIDsOfContainer
+// 取 bid，上一轮取不到 bid 才是真机无效的根因。
 - (void)killContainer:(id)container forReason:(long long)reason {
-    NSString *bid = ADBundleIDOfContainer(container);
-    if (bid.length && [ADFeatureStore boolForKey:ADImmortalEnabled defaultValue:YES] &&
-        (ADInSet(bid, ADImmortalLockedApps) || ADInSet(bid, ADImmortalForegroundApps))) {
+    NSArray *bids = ADBundleIDsOfContainer(container);
+    NSLog(@"[AppData] killContainer reason=%lld bids=%@", reason, bids);
+    if (ADContainerIsImmortal(container)) {
         ADToastIfEnabled(@"真后台锁定中，后台卡片清不掉");
+        return;
+    }
+    %orig;
+}
+%end
+
+%hook SBFluidSwitcherItemContainer
+// 真后台第一道拦截：锁定/前台名单的卡片设为不可杀，上滑清不掉。
+// 只在名单命中时改 NO，其余原样透传；关掉真后台后下一次 setKillable
+// 恢复 YES，不残留。
+- (void)setKillable:(BOOL)killable {
+    if (killable && ADContainerIsImmortal(self)) {
+        NSLog(@"[AppData] setKillable:NO bids=%@", ADBundleIDsOfContainer(self));
+        %orig(NO);
         return;
     }
     %orig;
