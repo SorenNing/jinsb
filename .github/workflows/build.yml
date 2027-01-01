@@ -33,11 +33,29 @@ jobs:
           grep -rl '_Static_assert(HOST_VM_INFO64_COUNT' jinsb | xargs perl -0pi -e 's/_Static_assert\(HOST_VM_INFO64_COUNT/#undef HOST_VM_INFO64_COUNT\n#define HOST_VM_INFO64_COUNT 0x68\n_Static_assert(HOST_VM_INFO64_COUNT/g' || true
           grep -rn 'HOST_VM_INFO64' jinsb/terminus/krw/ | head -20 || true
           xcodebuild -project jinsb.xcodeproj -scheme jinsb -resolvePackageDependencies -derivedDataPath build
+          # OpenSSL SPM ships a dynamic framework; embedding it makes the IPA
+          # crash on launch when the user's signer does not sign embedded
+          # frameworks. Swap the framework binary for the static archives
+          # from the same OpenSSL release so it links into the main binary.
+          OPENSSL_FW=$(find build/SourcePackages -path '*OpenSSL.xcframework/ios-arm64/OpenSSL.framework' -type d | head -1)
+          echo "OpenSSL framework: $OPENSSL_FW"; test -n "$OPENSSL_FW"
+          curl -fsSL -o /tmp/libcrypto.a https://raw.githubusercontent.com/krzyzanowskim/OpenSSL/3.3.3001/iphoneos/lib/libcrypto.a
+          curl -fsSL -o /tmp/libssl.a https://raw.githubusercontent.com/krzyzanowskim/OpenSSL/3.3.3001/iphoneos/lib/libssl.a
+          libtool -static -o /tmp/libOpenSSL.a /tmp/libcrypto.a /tmp/libssl.a
+          cp /tmp/libOpenSSL.a "$OPENSSL_FW/OpenSSL"
+          rm -rf "$OPENSSL_FW/_CodeSignature"
+          file "$OPENSSL_FW/OpenSSL"
           xcodebuild -project jinsb.xcodeproj -scheme jinsb -configuration Debug -sdk iphoneos ARCHS=arm64e ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -derivedDataPath build build OTHER_LDFLAGS="-Wl,-undefined,dynamic_lookup"
       - name: Package IPA
         run: |
           APP=$(find build -name 'jinsb.app' | head -1); echo "$APP"
+          # OpenSSL must be statically linked now: fail the build rather than
+          # ship an IPA that depends on an embedded framework at launch.
+          otool -L "$APP/jinsb"
+          if otool -L "$APP/jinsb" | grep -q 'OpenSSL.framework'; then echo 'ERROR: still dynamically linked to OpenSSL.framework'; exit 1; fi
+          rm -rf "$APP/Frameworks"
           mkdir -p Payload dist; cp -R "$APP" Payload/; zip -qry dist/jinsb-1.0-zh.ipa Payload
+          unzip -l dist/jinsb-1.0-zh.ipa | grep -i 'Frameworks/' && { echo 'ERROR: IPA still contains embedded frameworks'; exit 1; } || echo 'OK: no embedded frameworks in IPA'
       - uses: actions/upload-artifact@v4
         with:
           name: jinsb-zh-${{ matrix.os }}
