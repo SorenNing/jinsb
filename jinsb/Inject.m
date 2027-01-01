@@ -506,9 +506,9 @@ static int target_find(uint64_t *task) {
     // kernel (Douyin, 2027-01-01: reboot right after "entering", before any thread was armed).
     if (g_tpid > 0) { uint64_t found = 0;
         for (int i = 0; i < 4 && !found; i++) { if (i) usleep(300000); found = fc_find_proc(g_tpid); }
-        CHECK(found, "the process "%s" (pid %d) is not running - start the app first, then this one", g_target.UTF8String, g_tpid);
+        CHECK(found, "the process \"%s\" (pid %d) is not running - start the app first, then this one", g_target.UTF8String, g_tpid);
         char nm[0x18] = {0}; if (!kr(found + O->i_proc_name, nm, 0x18)) { nm[15] = 0;
-            CHECK(!strncmp(nm, g_target.UTF8String, 15), "pid %d is "%s", not "%s"", g_tpid, nm, g_target.UTF8String); }
+            CHECK(!strncmp(nm, g_target.UTF8String, 15), "pid %d is \"%s\", not \"%s\"", g_tpid, nm, g_target.UTF8String); }
         L(@"[INJ] target proc 0x%llx (\"%@\", pid %d)", found, g_target, g_tpid);
         *task = fc_strip(found) + O->o_task_proc; return 0; }
     uint64_t own = fc_proc(), found = 0; const uint64_t M = 0x00fffff000000000ull; char nm[0x18];
