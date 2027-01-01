@@ -132,10 +132,13 @@ static UIImage *ADStoreButtonImage(void) {
     ADPanelWindow.frame = host.frame;
     ADPanelPresenting = YES;
     UIViewController *placeholder = [UIViewController new];
-    // 占位必须透明：旧版先铺一层黑再换面板，等于闪一下。
     placeholder.view.backgroundColor = UIColor.clearColor;
     ADPanelWindow.rootViewController = placeholder;
-    ADPanelWindow.hidden = NO;
+    // 数据没好之前窗口保持隐藏：插件代码在 jinsb 进程里跑，每个 UIKit
+    // 调用都是远程调用，SpringBoard 会在两次调用之间渲染一帧。先把窗口
+    // 显示出来、再换面板、再设初始 transform，中间每一帧都看得见，
+    // 面板先在终点闪一下、跳到屏外、再滑上来——这就是上滑闪一下。
+    ADPanelWindow.hidden = YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         UIImage *iconImage = [ADIconManager imageForBundleID:bundleID];
         ADAppData *appData = [ADAppData appDataForBundleIdentifier:bundleID iconImage:iconImage];
@@ -144,14 +147,18 @@ static UIImage *ADStoreButtonImage(void) {
             if (ADPanelWindow.rootViewController != placeholder) return;
             ADDataViewController *controller = [[ADDataViewController alloc] initWithAppData:appData];
             ADVisiblePanel = controller;
-            ADPanelWindow.rootViewController = controller;
-            if (!controller.pad) controller.dockDismissed = [self dismissFloatingDockIfNeededWithCompletion:nil];
-            controller.presentedAt = NSDate.timeIntervalSinceReferenceDate;
+            // 挂上窗口之前先把初始状态全部设好：尺寸、布局、遮罩全透明、
+            // 面板 transform 移到屏外。挂上后第一帧就是屏外不可见，
+            // 然后单次动画滑入，中间没有任何一帧露出面板。
+            controller.view.frame = ADPanelWindow.bounds;
             [controller.view layoutIfNeeded];
-            // 单次呈现：遮罩淡入 + 面板 transform 上滑，动画期间不重建/不改 frame。
             controller.backdropView.alpha = 0;
             CGFloat travel = CGRectGetMaxY(controller.view.bounds) - CGRectGetMinY(controller.panelView.frame);
             controller.panelView.transform = CGAffineTransformMakeTranslation(0, travel);
+            controller.presentedAt = NSDate.timeIntervalSinceReferenceDate;
+            ADPanelWindow.rootViewController = controller;
+            ADPanelWindow.hidden = NO;
+            if (!controller.pad) controller.dockDismissed = [self dismissFloatingDockIfNeededWithCompletion:nil];
             [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.28
                                   delay:0 options:UIViewAnimationOptionCurveEaseOut
                              animations:^{
