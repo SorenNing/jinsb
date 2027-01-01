@@ -2,6 +2,7 @@
 #import "Bridge.h"
 #import "ADFeatureStore.h"
 
+static BOOL ADPullOverXEnabled;
 static BOOL ADSwipeEnabled;
 static BOOL ADMenuEnabled;
 
@@ -56,6 +57,10 @@ NSString *ADLocalizedString(NSString *key) {
     return ADMenuEnabled;
 }
 
++ (BOOL)pullOverXEnabled {
+    return ADPullOverXEnabled;
+}
+
 + (ADAppearanceStyle)appearanceStyle {
     switch (rl_pref_choice("AppData", "kAppearance")) {
         case 1: return ADAppearanceStyleLight;
@@ -70,6 +75,7 @@ NSString *ADLocalizedString(NSString *key) {
 
 + (void)observePreferencesWithAppearanceUpdate:(dispatch_block_t)update swipeUpdate:(dispatch_block_t)swipeUpdate {
     ADRefreshLanguageCache();
+    ADPullOverXEnabled = rl_tweak_on(@"PullOverX");
     ADSwipeEnabled = rl_pref_bool("AppData", "SwipeUpEnabled");
     ADMenuEnabled = rl_pref_bool("AppData", "ForceTouchMenuEnabled");
     __block ADAppearanceStyle style = self.appearanceStyle;

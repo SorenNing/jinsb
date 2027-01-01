@@ -7,6 +7,7 @@
 #import "Classes/Helpers/ADIconStore.m"
 #import "Classes/Helpers/ADIconManager.m"
 #import "Classes/Helpers/ADPanelActions.m"
+#import "Classes/Helpers/ADPullOverX.m"
 #import "Classes/Helpers/MLGMAppDataSettings.m"
 #import "Classes/Model/ADAppCapabilities.m"
 #import "Classes/Model/ADDirectoryStats.m"

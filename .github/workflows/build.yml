@@ -16,6 +16,8 @@ jobs:
           export THEOS="$HOME/theos"
           tools/add_tweak.sh tweak_sources/AppData AppData
           ls -lh jinsb/Tweaks/AppData/
+          tools/add_tweak.sh tweak_sources/PullOverX PullOverX
+          ls -lh jinsb/Tweaks/PullOverX/
           tools/add_tweak.sh tweak_sources/HighFPSNative HighFPSNative
           ls -lh jinsb/Tweaks/HighFPSNative/
           tools/add_tweak.sh tweak_sources/FPSNative FPSNative

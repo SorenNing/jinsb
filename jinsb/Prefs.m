@@ -45,6 +45,14 @@ static NSDictionary *appList(NSString *key, NSString *title, BOOL ordered) {
 // prefs_schema/find, or it recurses into the same dispatch_once and deadlocks.
 static _Thread_local BOOL gBuildingSchema;
 
+static NSDictionary *poInfoRow(NSString *title, NSString *subtitle) {
+    return row(@"", title, PrefNote, @"", @{@"poSubtitle": subtitle});
+}
+
+static NSDictionary *poLink(NSString *title, NSString *avatar, NSString *url) {
+    return row(@"", title, PrefNote, @"", @{@"poURL": url, @"poAvatar": avatar});
+}
+
 static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
     extern NSString *ADLocalizedString(NSString *key);
     static NSDictionary *schema; static dispatch_once_t once;
@@ -125,6 +133,41 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
         @"HighFPSNative": @[
             SL(@"fps", @"强制帧率", 120, 60, 120, 1),
             NOTE(@"120Hz 强制（原生版）：hook 系统动画帧率设置，强制桌面动画和刷新跑满所选帧率。默认关闭，打开开关后重新注入生效；只作用于桌面，不作用于第三方 app 内部。"),
+        ],
+        @"PullOverX": @[
+            poInfoRow(@"PullOver X", @"Simple floating windows for multitasking on iOS"),
+            SW(@"enabled", @"Enable Floating Window", YES),
+
+            group(@"Quick Switch", CH(@"style", @"App display", @"Recent Apps", @"Recent Apps", @"Favorite Apps")),
+            SL(@"quickSwitchAppSlots", @"Application slots", 8, 1, 99, 1),
+            SL(@"recentAppsCount", @"Recent apps", 12, 1, 99, 1),
+            appList(@"favorites", @"Select Favorite Apps", YES),
+            NOTE(@"Touch and hold the handle, then slide to select an app."),
+
+            group(@"Appearance", SW(@"hideOnScreenshot", @"Hide handle when taking a screenshot", YES)),
+            SL(@"handleSize", @"Handle size", 34, 34, 50, 1),
+            SL(@"nubHiddenPercentage", @"Hidden portion", 67, 0, 80, 1),
+
+            group(@"Behavior", SW(@"handleActivationGuard", @"Handle activation guard", NO)),
+            SW(@"autoNub", @"Auto-nub handle when inactive", NO),
+            SL(@"autoNub-time", @"Nub after (seconds)", 0, 0, 120, 1),
+            SW(@"leftHanded", @"Left-handed", NO),
+
+            group(@"Landscape and Keyboard", CH(@"landscapeBehavior", @"When landscape", @"Rotate", @"Rotate", @"Lock", @"Hide")),
+            CH(@"landscapeWindowRatio", @"Landscape floating window ratio", @"Original", @"Original", @"9:16", @"3:4"),
+            SW(@"keyboardAvoiding", @"Keyboard avoiding", YES),
+            SW(@"landscapeKeyboardZoom", @"Enlarge keyboard in landscape", YES),
+
+            group(@"Feedback", SW(@"hapticFeedback", @"Haptic feedback", YES)),
+            SW(@"soundFeedback", @"Sound feedback", YES),
+
+            group(@"App Links", SW(@"externalURLRoutingEnabled", @"URL routing", NO)),
+            appList(@"externalURLRoutingWhitelist", @"URL Routing Allowlist", NO),
+            NOTE(@"When URL routing is on, links to selected apps can open in a floating window."),
+
+            group(@"More Information", poLink(@"Follow @c1d3rDev (Original Developer)", @"c1d3rDev", @"https://twitter.com/c1d3rdev")),
+            poLink(@"mlgm (Current Developer)", @"mlgm", @"https://x.com/mlgm66"),
+            NOTE(@"This version was modified by mlgm based on PullOver Pro."),
         ],
     }; gBuildingSchema = NO; });
     return schema;

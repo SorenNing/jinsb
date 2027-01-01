@@ -6,6 +6,7 @@
 #import "Script.h"
 #import "AppInject.h"
 #import "../tweak_sources/AppData/Prefs/ADPreferencesController.m"
+#import "../tweak_sources/PullOverX/Prefs/PODeveloperAvatars.h"
 
 #import <objc/message.h>
 
@@ -21,6 +22,12 @@ NSUInteger PrefChineseTranslationIndex(void) {
     return variant;
 }
 
+
+// PullOverX tweak code (POLocalization.m) calls these two; they live app-side.
+NSUInteger POChineseTranslationIndex(void) { return PrefChineseTranslationIndex(); }
+NSString *POAppLocalizedString(NSString *key, NSString *table) {
+    return [NSBundle.mainBundle localizedStringForKey:key value:key table:table];
+}
 
 static NSString *PrefUIString(NSString *key) {
     static NSDictionary<NSString *, NSArray<NSString *> *> *labels;
@@ -483,6 +490,8 @@ void PrefRefreshAppCatalog(void) {
         if (g_rl_ready) [[PrefAppCatalog sharedCatalog] loadIfNeeded];
     });
 }
+// PullOverX calls this name when it becomes enabled.
+void PORefreshAppCatalog(void) { PrefRefreshAppCatalog(); }
 
 @interface PrefAppCell : UITableViewCell
 @property (nonatomic, strong) NSOperation *iconRequest;
@@ -758,6 +767,118 @@ void PrefRefreshAppCatalog(void) {
 }
 @end
 
+static UIImage *POSettingsIcon(void) {
+    static UIImage *icon;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(45, 45)];
+        icon = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 45, 45) cornerRadius:10] addClip];
+            const CGFloat colors[] = {0.94,0.98,1,1, 0.48,0.81,1,1, 0.70,0.63,1,1, 1,0.55,0.85,1};
+            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+            CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colors, NULL, 4);
+            CGContextDrawLinearGradient(context.CGContext, gradient, CGPointMake(10, 0), CGPointMake(32, 45),
+                                        kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+            CGGradientRelease(gradient);
+            CGColorSpaceRelease(space);
+            [[UIColor colorWithWhite:1 alpha:0.32] setFill];
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(31, 0, 14, 45) cornerRadius:6] fill];
+            for (NSInteger i = 0; i < 4; i++)
+                [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(34.5, 5.5 + i * 9, 7, 7) cornerRadius:2.5] fill];
+            UIBezierPath *arrow = [UIBezierPath bezierPath];
+            [arrow moveToPoint:CGPointMake(26, 9.5)];
+            [arrow addLineToPoint:CGPointMake(7.5, 22.5)];
+            [arrow addLineToPoint:CGPointMake(26, 36)];
+            arrow.lineWidth = 1.4;
+            arrow.lineCapStyle = kCGLineCapRound;
+            arrow.lineJoinStyle = kCGLineJoinRound;
+            [[UIColor colorWithWhite:1 alpha:0.72] setStroke];
+            [arrow stroke];
+        }];
+    });
+    return icon;
+}
+
+static UITableViewCell *POInfoCell(NSDictionary *row, CGFloat displayScale) {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    BOOL link = row[@"poURL"] != nil;
+    UIListContentConfiguration *content = link ? [UIListContentConfiguration cellConfiguration] : [UIListContentConfiguration subtitleCellConfiguration];
+    content.text = PrefUIString(row[@"title"]);
+    content.textProperties.numberOfLines = 0;
+    if (link) {
+        content.image = PODeveloperAvatar(row[@"poAvatar"], displayScale);
+        content.imageToTextPadding = 12;
+        content.imageProperties.maximumSize = CGSizeMake(30, 30);
+        content.imageProperties.reservedLayoutSize = CGSizeMake(30, 30);
+        content.imageProperties.cornerRadius = 15;
+        content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCallout];
+        content.textProperties.color = UIColor.linkColor;
+        UIImageView *browser = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"safari"]];
+        browser.tintColor = UIColor.tertiaryLabelColor;
+        cell.accessoryView = browser;
+        cell.accessibilityTraits |= UIAccessibilityTraitLink;
+    } else {
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        content.secondaryText = PrefUIString(row[@"poSubtitle"]);
+        content.secondaryTextProperties.numberOfLines = 0;
+        content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+        content.textToSecondaryTextVerticalPadding = 4;
+        content.image = POSettingsIcon();
+        content.imageToTextPadding = 13;
+        content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(20, 16, 20, 16);
+        content.textProperties.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2] scaledFontForFont:[UIFont systemFontOfSize:21 weight:UIFontWeightSemibold]];
+        content.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+        cell.separatorInset = UIEdgeInsetsMake(0, 16, 0, 16);
+        cell.accessibilityTraits |= UIAccessibilityTraitHeader;
+    }
+    cell.contentConfiguration = content;
+    return cell;
+}
+
+static NSString *POCountTitle(NSString *key, NSInteger count) {
+    if ([key isEqualToString:@"quickSwitchAppSlots"])
+        return count == 1 ? PrefUIString(@"Show 1 app slot") : [NSString localizedStringWithFormat:PrefUIString(@"Show %ld app slots"), (long)count];
+    if ([key isEqualToString:@"recentAppsCount"])
+        return count == 1 ? PrefUIString(@"Show 1 recent app") : [NSString localizedStringWithFormat:PrefUIString(@"Show %ld recent apps"), (long)count];
+    return count == 1 ? PrefUIString(@"Hide after 1 second") : [NSString localizedStringWithFormat:PrefUIString(@"Hide after %ld seconds"), (long)count];
+}
+
+static void POSetCellTitle(UITableViewCell *cell, NSString *title) {
+    UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
+    content.text = title;
+    content.textProperties.numberOfLines = 0;
+    cell.contentConfiguration = content;
+}
+
+static UIStepper *POCountControl(NSDictionary *row, NSNumber *value, UITableViewCell *cell) {
+    NSString *key = row[@"key"];
+    UIStepper *control = [UIStepper new];
+    control.minimumValue = [row[@"min"] doubleValue];
+    control.maximumValue = [row[@"max"] doubleValue];
+    control.stepValue = [row[@"step"] doubleValue];
+    control.value = value.doubleValue;
+    POSetCellTitle(cell, POCountTitle(key, (NSInteger)control.value));
+    __weak UITableViewCell *weakCell = cell;
+    [control addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        NSInteger count = (NSInteger)((UIStepper *)action.sender).value;
+        POSetCellTitle(weakCell, POCountTitle(key, count));
+        prefs_set(@"PullOverX", key, @(count));
+    }] forControlEvents:UIControlEventValueChanged];
+    return control;
+}
+
+static UISegmentedControl *POAppDisplayControl(NSArray<NSString *> *options, NSString *value) {
+    UISegmentedControl *control = [[UISegmentedControl alloc] initWithItems:@[PrefUIString(@"Recents"), PrefUIString(@"Favorites")]];
+    NSUInteger index = [options indexOfObject:value];
+    control.selectedSegmentIndex = index == NSNotFound ? UISegmentedControlNoSegment : (NSInteger)index;
+    [control addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        NSInteger selected = ((UISegmentedControl *)action.sender).selectedSegmentIndex;
+        if ((NSUInteger)selected < options.count) prefs_set(@"PullOverX", @"style", options[selected]);
+    }] forControlEvents:UIControlEventValueChanged];
+    [control sizeToFit];
+    return control;
+}
+
 // ---------------- one tweak's settings ----------------
 @interface TweakPrefsViewController () <UITextFieldDelegate>
 @property (nonatomic, copy) NSString *tweak;
@@ -766,12 +887,14 @@ void PrefRefreshAppCatalog(void) {
 @implementation TweakPrefsViewController {
     NSArray<NSDictionary *> *_sections;
     PrefAppCatalog *_catalog;
+    BOOL _pullOver;
 }
 - (instancetype)initWithTweak:(NSString *)tweak {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
         _tweak = [tweak copy];
-        _sections = PrefSections(prefs_schema(tweak), NO);
-        static NSDictionary *zhNames; if (!zhNames) zhNames = @{@"2nd": @"第二屏", @"Atria": @"桌面布局", @"Cylinder": @"翻页特效", @"Dock5": @"五图标底栏", @"DuoMirror": @"双屏镜像", @"MilkyWay": @"多窗口", @"NetHUD": @"网速显示", @"HighFPSNative": @"120Hz 强制", @"FPSNative": @"帧率显示", @"AppData": @"应用数据", @"ClipLog": @"剪贴板记录", @"Themes": @"图标主题"};
+        _pullOver = [tweak isEqualToString:@"PullOverX"];
+        _sections = PrefSections(prefs_schema(tweak), _pullOver);
+        static NSDictionary *zhNames; if (!zhNames) zhNames = @{@"2nd": @"第二屏", @"Atria": @"桌面布局", @"Cylinder": @"翻页特效", @"Dock5": @"五图标底栏", @"DuoMirror": @"双屏镜像", @"MilkyWay": @"多窗口", @"NetHUD": @"网速显示", @"HighFPSNative": @"120Hz 强制", @"FPSNative": @"帧率显示", @"AppData": @"应用数据", @"PullOverX": @"悬浮分屏", @"ClipLog": @"剪贴板记录", @"Themes": @"图标主题"};
         self.title = zhNames[tweak] ?: tweak;
     }
     return self;
@@ -779,7 +902,12 @@ void PrefRefreshAppCatalog(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
-    NSString *defaultsTitle = @"恢复默认";
+    if (_pullOver) {
+        self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+        self.tableView.rowHeight = UITableViewAutomaticDimension;
+        self.tableView.estimatedRowHeight = 52;
+    }
+    NSString *defaultsTitle = _pullOver ? PrefUIString(@"Defaults") : @"恢复默认";
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:defaultsTitle style:UIBarButtonItemStylePlain target:self action:@selector(defaults)];
 }
 - (void)defaults { [self.view endEditing:YES]; prefs_reset(_tweak); [self.tableView reloadData]; }
@@ -787,7 +915,7 @@ void PrefRefreshAppCatalog(void) {
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return [_sections[s][@"rows"] count]; }
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s {
     NSString *title = [_sections[s][@"rows"] firstObject][@"group"];
-    return title ? T(title) : nil;
+    return title ? (_pullOver ? PrefUIString(title) : T(title)) : nil;
 }
 - (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)s {
     return [_sections[s][@"notes"] componentsJoinedByString:@"\n"];
@@ -795,6 +923,10 @@ void PrefRefreshAppCatalog(void) {
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
     NSDictionary *row = _sections[ip.section][@"rows"][ip.row];
+    if (_pullOver && row[@"poURL"]) {
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:row[@"poURL"]] options:@{} completionHandler:nil];
+        return;
+    }
     if (![row[@"appPicker"] boolValue]) return;
     [self.view endEditing:YES];
     NSString *tweak = _tweak, *key = row[@"key"];
@@ -826,20 +958,29 @@ static NSString *number_text(double v, double step, BOOL percent) {
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
+    if (_pullOver && kind == PrefNote) return POInfoCell(r, tv.traitCollection.displayScale);
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    NSString *titleText = T(r[@"title"]);
+    NSString *titleText = _pullOver ? PrefUIString(r[@"title"]) : T(r[@"title"]);
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    cell.textLabel.text = titleText;
-    cell.textLabel.numberOfLines = 0;
+    if (_pullOver) {
+        if (kind != PrefSlider) POSetCellTitle(cell, titleText);
+    } else {
+        cell.textLabel.text = titleText;
+        cell.textLabel.numberOfLines = 0;
+    }
     __weak typeof(self) me = self; NSString *tweak = _tweak;
-    if (kind == PrefSwitch) {
+    if (_pullOver && [key isEqualToString:@"style"]) {
+        cell.accessoryView = POAppDisplayControl(r[@"options"], value);
+    } else if (_pullOver && ([key isEqualToString:@"quickSwitchAppSlots"] || [key isEqualToString:@"recentAppsCount"] || [key isEqualToString:@"autoNub-time"])) {
+        cell.accessoryView = POCountControl(r, value, cell);
+    } else if (kind == PrefSwitch) {
         UISwitch *sw = [UISwitch new]; sw.on = [value boolValue];
         [sw addAction:[UIAction actionWithHandler:^(UIAction *a) { prefs_set(tweak, key, @(((UISwitch *)a.sender).on)); }] forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = sw;
     } else if (kind == PrefSlider) {
         double lo = [r[@"min"] doubleValue], hi = [r[@"max"] doubleValue], step = [r[@"step"] doubleValue] ?: 1;
-        BOOL percent = NO;
-        cell.textLabel.text = nil;
+        BOOL percent = _pullOver && [key isEqualToString:@"nubHiddenPercentage"];
+        if (!_pullOver) cell.textLabel.text = nil;
         UILabel *title = [UILabel new], *shown = [UILabel new]; UISlider *slider = [UISlider new];
         title.text = titleText; title.numberOfLines = 0;
         title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody compatibleWithTraitCollection:tv.traitCollection];
@@ -856,7 +997,8 @@ static NSString *number_text(double v, double step, BOOL percent) {
         }] forControlEvents:UIControlEventValueChanged];
         [slider addAction:[UIAction actionWithHandler:^(UIAction *a) { UISlider *s = a.sender; [s setValue:[prefs_get(tweak, key) doubleValue] animated:YES]; }] forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
         UIStackView *all;
-        BOOL compact = NO;
+        BOOL compact = _pullOver && CGRectGetWidth(tv.bounds) >= 350 &&
+            UIContentSizeCategoryCompareToCategory(tv.traitCollection.preferredContentSizeCategory, UIContentSizeCategoryExtraExtraLarge) != NSOrderedDescending;
         if (compact) {
             all = [[UIStackView alloc] initWithArrangedSubviews:@[title, slider, shown]];
             all.alignment = UIStackViewAlignmentCenter;
@@ -910,6 +1052,10 @@ static NSString *number_text(double v, double step, BOOL percent) {
         if ([name isEqualToString:@"selftest"] || !rl_tweak_fits(name)) continue;
         [(prefs_schema(name).count ? withSettings : switchOnly) addObject:name];
     }
+    if ([withSettings containsObject:@"AppData"] && [withSettings containsObject:@"PullOverX"]) {
+        [withSettings removeObject:@"AppData"];
+        [withSettings insertObject:@"AppData" atIndex:[withSettings indexOfObject:@"PullOverX"]];
+    }
     _names = [switchOnly arrayByAddingObjectsFromArray:withSettings];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:SourcesChanged object:nil];
 }
@@ -933,7 +1079,7 @@ static NSString *number_text(double v, double step, BOOL percent) {
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     NSDictionary *package = ip.section ? _installed[ip.row] : nil; NSString *name = package ? package[@"id"] : _names[ip.row]; BOOL settings = prefs_schema(name).count > 0;
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
-    static NSDictionary *zhNames; if (!zhNames) zhNames = @{@"2nd": @"第二屏", @"Atria": @"桌面布局", @"Cylinder": @"翻页特效", @"Dock5": @"五图标底栏", @"DuoMirror": @"双屏镜像", @"MilkyWay": @"多窗口", @"NetHUD": @"网速显示", @"HighFPSNative": @"120Hz 强制", @"FPSNative": @"帧率显示", @"AppData": @"应用数据", @"ClipLog": @"剪贴板记录", @"Themes": @"图标主题"};
+    static NSDictionary *zhNames; if (!zhNames) zhNames = @{@"2nd": @"第二屏", @"Atria": @"桌面布局", @"Cylinder": @"翻页特效", @"Dock5": @"五图标底栏", @"DuoMirror": @"双屏镜像", @"MilkyWay": @"多窗口", @"NetHUD": @"网速显示", @"HighFPSNative": @"120Hz 强制", @"FPSNative": @"帧率显示", @"AppData": @"应用数据", @"PullOverX": @"悬浮分屏", @"ClipLog": @"剪贴板记录", @"Themes": @"图标主题"};
     cell.textLabel.text = package ? (package[@"name"] ?: name) : (zhNames[name] ?: name);
     cell.detailTextLabel.text = package[@"version"];
     cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;

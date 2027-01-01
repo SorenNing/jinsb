@@ -6,6 +6,7 @@ NSString *const ADActionData = @"data";
 NSString *const ADActionPermissions = @"permissions";
 NSString *const ADActionDowngrade = @"downgrade";
 NSString *const ADActionOffload = @"offload";
+NSString *const ADActionPullOverX = @"pulloverx";
 NSString *const ADPanelActionOrderKey = @"PanelActionOrder";
 
 @implementation ADPanelActions
@@ -15,7 +16,7 @@ NSString *const ADPanelActionOrderKey = @"PanelActionOrder";
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         order = @[ADActionBadge, ADActionCache, ADActionData, ADActionPermissions,
-                  ADActionDowngrade, ADActionOffload];
+                  ADActionDowngrade, ADActionOffload, ADActionPullOverX];
     });
     return order;
 }
@@ -40,7 +41,8 @@ NSString *const ADPanelActionOrderKey = @"PanelActionOrder";
             ADActionData: @[@"Clear App Data", @"folder.badge.minus"],
             ADActionPermissions: @[@"Reset Permissions", @"lock.rotation"],
             ADActionDowngrade: @[@"Downgrade App", @"arrow.down.app"],
-            ADActionOffload: @[@"Offload App", @"trash"]
+            ADActionOffload: @[@"Offload App", @"trash"],
+            ADActionPullOverX: @[@"PullOverX", @"rectangle.on.rectangle"]
         };
     });
     return metadata;

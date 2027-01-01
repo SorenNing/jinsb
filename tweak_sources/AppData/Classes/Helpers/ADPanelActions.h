@@ -6,6 +6,7 @@ extern NSString *const ADActionData;
 extern NSString *const ADActionPermissions;
 extern NSString *const ADActionDowngrade;
 extern NSString *const ADActionOffload;
+extern NSString *const ADActionPullOverX;
 extern NSString *const ADPanelActionOrderKey;
 
 @interface ADPanelActions : NSObject

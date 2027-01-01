@@ -12,6 +12,7 @@
 #import "Classes/Controller/Cells/ADActionsBarView.h"
 #import "Classes/Controller/Cells/ADTitleSectionHeaderView.h"
 #import "Classes/Helpers/MLGMAppDataSettings.h"
+#import "Classes/Helpers/ADPullOverX.h"
 #import "Classes/Controller/ADSettingsViewController.h"
 
 @interface ADMainDataSource ()
@@ -239,6 +240,24 @@
                     }
                 }];
                 
+
+                BOOL canHost = self.appData.isApplication && MLGMAppDataSettings.pullOverXEnabled;
+                [actionsBar addAction:ADActionPullOverX detail:ADLocalizedString(canHost ? @"Open Hosted" : @"Unavailable") handler:^{
+                    [weakActionsBar showLoadingIndicatorForAction:ADActionPullOverX];
+                    [ADPullOverX openBundleIdentifier:weakSelf.appData.bundleIdentifier completion:^(NSString *errorKey) {
+                        if (!weakSelf.dataViewController) return;
+                        [weakActionsBar hideLoadingIndicatorForAction:ADActionPullOverX];
+                        if (!errorKey) {
+                            [weakSelf.dataViewController dismiss];
+                            return;
+                        }
+                        UIAlertController *alert = [UIAlertController alertControllerWithTitle:ADLocalizedString(@"PullOverX")
+                            message:ADLocalizedString(errorKey) preferredStyle:UIAlertControllerStyleAlert];
+                        [alert addAction:[UIAlertAction actionWithTitle:ADLocalizedString(@"Okay") style:UIAlertActionStyleCancel handler:nil]];
+                        [weakSelf.dataViewController presentViewController:alert animated:YES completion:nil];
+                    }];
+                }];
+                [actionsBar setAction:ADActionPullOverX enabled:canHost];
 
                 [actionsBar setAction:ADActionCache enabled:capabilities.canClearCaches];
                 [actionsBar setAction:ADActionData enabled:capabilities.canClearData];
