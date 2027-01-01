@@ -4,6 +4,16 @@
 static BOOL ADSwipeEnabled;
 static BOOL ADMenuEnabled;
 
+// ADLocalizedString is called while Prefs.m builds its schema inside a dispatch_once;
+// reading rl_pref there recurses into that same dispatch_once and deadlocks (the Tweaks
+// tab froze and was watchdog-killed). So the language is cached here and only refreshed
+// from preference observation, never read on demand.
+static NSString *ADLanguageCache;
+static void ADRefreshLanguageCache(void) {
+    id v = rl_pref("AppData", "ADLanguage");
+    @synchronized ([MLGMAppDataSettings class]) { ADLanguageCache = [v isKindOfClass:NSString.class] ? v : nil; }
+}
+
 NSString *ADLocalizedString(NSString *key) {
     static NSDictionary<NSString *, NSString *> *chineseStrings;
     static NSDictionary<NSString *, NSString *> *englishStrings;
@@ -20,8 +30,9 @@ NSString *ADLocalizedString(NSString *key) {
         chineseStrings = [[NSString stringWithUTF8String:chinese] propertyListFromStringsFileFormat];
         englishStrings = [[NSString stringWithUTF8String:english] propertyListFromStringsFileFormat];
     });
-    // 语言设置：ADLanguage = 简体中文 / English / 跟随系统（默认）
-    id language = rl_pref("AppData", "ADLanguage");
+    // 语言设置：ADLanguage = 简体中文 / English / 跟随系统（默认），读缓存，见上
+    NSString *language;
+    @synchronized ([MLGMAppDataSettings class]) { language = ADLanguageCache; }
     BOOL useChinese;
     if ([language isEqual:@"简体中文"] || [language isEqual:@"zh-Hans"]) useChinese = YES;
     else if ([language isEqual:@"English"] || [language isEqual:@"en"]) useChinese = NO;
@@ -57,10 +68,12 @@ NSString *ADLocalizedString(NSString *key) {
 }
 
 + (void)observePreferencesWithAppearanceUpdate:(dispatch_block_t)update swipeUpdate:(dispatch_block_t)swipeUpdate {
+    ADRefreshLanguageCache();
     ADSwipeEnabled = rl_pref_bool("AppData", "SwipeUpEnabled");
     ADMenuEnabled = rl_pref_bool("AppData", "ForceTouchMenuEnabled");
     __block ADAppearanceStyle style = self.appearanceStyle;
     rl_pref_changed("AppData", ^{
+        ADRefreshLanguageCache();
         BOOL newSwipe = rl_pref_bool("AppData", "SwipeUpEnabled");
         ADMenuEnabled = rl_pref_bool("AppData", "ForceTouchMenuEnabled");
         ADAppearanceStyle newStyle = self.appearanceStyle;

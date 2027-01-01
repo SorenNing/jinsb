@@ -40,10 +40,15 @@ static NSDictionary *appList(NSString *key, NSString *title, BOOL ordered) {
 
 
 
+// Set while Schema()'s dispatch_once block runs on this thread. Anything the schema
+// builders call (e.g. ADLocalizedString) must not read preferences back through
+// prefs_schema/find, or it recurses into the same dispatch_once and deadlocks.
+static _Thread_local BOOL gBuildingSchema;
+
 static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
     extern NSString *ADLocalizedString(NSString *key);
     static NSDictionary *schema; static dispatch_once_t once;
-    dispatch_once(&once, ^{ schema = @{
+    dispatch_once(&once, ^{ gBuildingSchema = YES; schema = @{
         @"2nd": @[
             TX(@"timeFormat", @"时间格式", @"HH:mm"),
             TX(@"dateFormat", @"日期格式", @"E dd/MM/yyyy"),
@@ -121,12 +126,12 @@ static NSDictionary<NSString *, NSArray<NSDictionary *> *> *Schema(void) {
             SL(@"fps", @"强制帧率", 120, 60, 120, 1),
             NOTE(@"120Hz 强制（原生版）：hook 系统动画帧率设置，强制桌面动画和刷新跑满所选帧率。默认关闭，打开开关后重新注入生效；只作用于桌面，不作用于第三方 app 内部。"),
         ],
-    }; });
+    }; gBuildingSchema = NO; });
     return schema;
 }
 
 // a tweak compiled into the app, else a tweak installed from a source (its package lists its settings)
-NSArray<NSDictionary *> *prefs_schema(NSString *tweak) { return !tweak ? nil : Schema()[tweak] ?: sources_prefs_schema(tweak); }
+NSArray<NSDictionary *> *prefs_schema(NSString *tweak) { return !tweak || gBuildingSchema ? nil : Schema()[tweak] ?: sources_prefs_schema(tweak); }
 static NSString *store_key(NSString *tweak, NSString *key) { return [NSString stringWithFormat:@"pref.%@.%@", tweak, key]; }
 static NSDictionary *find(NSString *tweak, NSString *key) { for (NSDictionary *r in prefs_schema(tweak)) if ([r[@"key"] isEqualToString:key]) return r; return nil; }
 
